@@ -50,7 +50,6 @@ func (f *fakeExecutor) Call(ctx context.Context, caller mcpserver.Caller, name s
 		f.ended <- ctx.Err()
 		return mcpserver.CallResult{Text: "ended", IsError: true}, nil
 	case "confirm":
-		f.started <- name
 		_, err := f.approvals.Ask(ctx, mcpserver.Approval{TokenID: caller.TokenID, TokenName: caller.TokenName, Tool: name})
 		f.ended <- err
 		return mcpserver.CallResult{Text: "refused", IsError: true}, nil
@@ -62,7 +61,16 @@ func (f *fakeExecutor) Call(ctx context.Context, caller mcpserver.Caller, name s
 }
 
 func newFakeExecutor() *fakeExecutor {
-	return &fakeExecutor{approvals: mcpserver.NewApprovals(time.Minute, nil, nil), started: make(chan string, 64), ended: make(chan error, 64)}
+	f := &fakeExecutor{started: make(chan string, 64), ended: make(chan error, 64)}
+	// Ask publishes changes serially. A confirmation is ready only once it appears in the pending list.
+	waiting := 0
+	f.approvals = mcpserver.NewApprovals(time.Minute, nil, func(_ string, pending []mcpserver.Approval) {
+		if len(pending) > waiting {
+			f.started <- "confirm"
+		}
+		waiting = len(pending)
+	})
+	return f
 }
 
 func (f *fakeExecutor) SessionClosed(sessionID string) {
