@@ -187,8 +187,12 @@ func (srv *Server) resume(conn net.Conn, reader *bufio.Reader, payload []byte, c
 		return nil, refuse(conn, ResetBadMAC, "resume authentication failed")
 	}
 	s.mu.Lock()
-	if s.err != nil {
+	if err := s.err; err != nil {
 		s.unlock()
+		// Completion can race the interval between lookupResumed and acquiring the stream lock.
+		if errors.Is(err, errFinished) {
+			return nil, refuse(conn, ResetFinished, "stream finished")
+		}
 		return nil, refuse(conn, ResetUnknownStream, "stream ended")
 	}
 	if resume.gen <= s.resumeGen {
