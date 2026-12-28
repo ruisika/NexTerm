@@ -31,6 +31,7 @@ vi.mock("../../ipc/commands", async (importOriginal) => {
 
 import { useUi } from "../../app/store";
 import { WorkspaceEmpty } from "../../app/workspace/EmptyStates";
+import { COUNT_REFRESH_MS } from "../../features/terminal/backgroundSessionsAccess";
 
 let view: MountedView | null = null;
 
@@ -135,7 +136,7 @@ describe("WorkspaceEmpty", () => {
 
       mocks.listDurable.mockResolvedValue([{ id: "d1", title: "deploy", windowTitle: "", cols: 80, rows: 24, dead: false, createdAt: 1 }]);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(COUNT_REFRESH_MS);
       });
       expect(buttons()).toEqual(["New terminal", "Take over"]);
     } finally {
