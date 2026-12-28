@@ -2,7 +2,7 @@
 
 <img src="website/public/brand/nexterm-mark-128.png" width="88" alt="NexTerm" />
 
-# NexTerm
+# NexTerm · 个人二次开发版
 
 **一个可自托管的工作台，管好每一台服务器。**
 
@@ -11,9 +11,15 @@
 [![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-516cd6)](https://apps.apple.com/app/id6824263774)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**中文** | [English](README_EN.md) · [官网与在线演示](https://nexterm.work/) · [下载](#安装) · [部署服务端](#部署服务端)
+**中文** | [English](README_EN.md) · [原项目官网与演示](https://nexterm.work/) · [下载原版](#安装) · [部署原版服务端](#部署服务端)
 
 </div>
+
+## 为什么做这个版本
+
+我之前给 [NexTerm](https://github.com/Hello-CTF/NexTerm) 提过一些功能需求，其中有些功能后来在新版本里被移除了。我平时还用得上这些功能，所以决定自己动手，陆续把它们加回来，继续维护。
+
+初版基于上游提交 [`ee4c01464`](https://github.com/Hello-CTF/NexTerm/commit/ee4c01464cd7c3e836a35ebaffc84bbe665eb461)，暂未恢复这些功能。**本页的下载链接和安装脚本提供的都是原版**，应用默认仍从原项目检查更新。
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="website/public/images/shell-light.jpg" />
@@ -113,7 +119,8 @@ curl -fsSL https://nexterm.work/install.sh | sudo bash
 ## 开发
 
 ```bash
-pnpm install && pnpm build && go build ./...
+task doctor
+pnpm install --frozen-lockfile && pnpm build && GOEXPERIMENT=simd go build ./...
 task check
 ```
 

@@ -2,7 +2,7 @@
 
 <img src="website/public/brand/nexterm-mark-128.png" width="88" alt="NexTerm" />
 
-# NexTerm
+# NexTerm · Personal Fork
 
 **One self-hostable workbench for every server you run.**
 
@@ -11,9 +11,15 @@
 [![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-516cd6)](https://apps.apple.com/app/id6824263774)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**English** | [中文](README.md) · [Website and live demos](https://nexterm.work/) · [Download](#install) · [Deploy the server](#deploy-the-server)
+**English** | [中文](README.md) · [Upstream website and demos](https://nexterm.work/) · [Download upstream builds](#install) · [Deploy the upstream server](#deploy-the-server)
 
 </div>
+
+## Why I started this fork
+
+Some of the features I requested in [NexTerm](https://github.com/Hello-CTF/NexTerm) were removed in later releases. I still need them, so I decided to bring them back one by one and maintain them here.
+
+This first revision starts from upstream commit [`ee4c01464`](https://github.com/Hello-CTF/NexTerm/commit/ee4c01464cd7c3e836a35ebaffc84bbe665eb461). None of those features have been restored yet. **The download links and installer on this page point to upstream releases.** The app also checks upstream for updates by default.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="website/public/images/shell-light.jpg" />
@@ -113,7 +119,8 @@ See the [server guide](deploy/systemd/README.md) for upgrades, backup, reverse p
 ## Development
 
 ```bash
-pnpm install && pnpm build && go build ./...
+task doctor
+pnpm install --frozen-lockfile && pnpm build && GOEXPERIMENT=simd go build ./...
 task check
 ```
 
