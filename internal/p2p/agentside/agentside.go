@@ -156,6 +156,9 @@ func (s *Service) Close() {
 		return
 	}
 	s.closed = true
+	// Wait may observe closed before this goroutine has stopped the audit timer.
+	s.wg.Add(1)
+	defer s.wg.Done()
 	sessions := make([]*session, 0, len(s.sessions))
 	for _, sess := range s.sessions {
 		sessions = append(sessions, sess)

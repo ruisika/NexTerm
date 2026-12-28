@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Hello-CTF/NexTerm/internal/fleet/agent"
@@ -24,6 +25,33 @@ import (
 )
 
 var epoch = time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+
+func TestWaitJoinsConcurrentServiceClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc := New(&fakeHost{}, Options{})
+		ctx, cancel := context.WithCancel(t.Context())
+		svc.runContext(ctx)
+		// Hold the runtime's Close just before it stops the audit timer.
+		release := make(chan struct{})
+		stop := svc.cancel
+		svc.cancel = func() { <-release; stop() }
+		cancel()
+		synctest.Wait()
+		done := make(chan struct{})
+		go func() {
+			svc.Wait()
+			close(done)
+		}()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Error("Wait returned while the audit timer could still start a flush")
+		default:
+		}
+		close(release)
+		<-done
+	})
+}
 
 type fakeHost struct {
 	signing grant.SigningKey
