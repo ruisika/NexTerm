@@ -10,7 +10,7 @@
 [![Release](https://img.shields.io/github/v/release/ruisika/NexTerm?color=516cd6)](https://github.com/ruisika/NexTerm/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**中文** | [English](README_EN.md) · [原项目官网与演示](https://nexterm.work/) · [下载本版](#安装) · [部署本版服务端](#部署服务端)
+**中文** | [English](README_EN.md) · [原项目官网与演示](https://nexterm.work/) · [下载本版](#安装)
 
 </div>
 
@@ -45,16 +45,15 @@ NexTerm 把 SSH、远程桌面、文件、容器、数据库、Kubernetes 和 AI
 
 ## 安装
 
-| 平台 | 获取方式（桌面和 Android 安装包见 [Releases](https://github.com/ruisika/NexTerm/releases/latest)） |
+本次仅发布六个桌面安装包，不提供移动端、服务端或设备代理安装包。
+
+| 平台 | [下载桌面安装包](https://github.com/ruisika/NexTerm/releases/latest) |
 | --- | --- |
-| iPhone / iPad | 本版暂未发布 App Store、TestFlight 或 IPA 安装包 |
 | Windows (amd64 / arm64) | `nexterm-desktop_windows_<架构>_x.y.z.exe` |
 | macOS (Apple Silicon / Intel) | `nexterm-desktop_macos_<架构>_x.y.z.dmg` |
 | Linux 桌面 (amd64 / arm64) | `nexterm-desktop_linux_<架构>_x.y.z.deb` |
-| Android 8.0+ (arm64) | `nexterm-desktop_android_arm64_x.y.z.apk` |
-| Linux 服务端 | 见[部署服务端](#部署服务端) |
 
-桌面版自动检查更新，安装前验证 Minisign 签名，更新在重启应用时生效；通过 `.deb` 安装的 Linux 版本会提示下载新的软件包，不在应用内替换系统文件。Android 版同样会提示新版本，下载 APK 后自行安装。本版与原版的应用 ID 相同、签名不同，无法直接覆盖安装。切换前请先备份数据。
+桌面版自动检查更新，安装前验证 Minisign 签名，更新在重启应用时生效；通过 `.deb` 安装的 Linux 版本会提示下载新的软件包，不在应用内替换系统文件。
 
 <details>
 <summary>安装提示</summary>
@@ -94,15 +93,7 @@ NexTerm 把 SSH、远程桌面、文件、容器、数据库、Kubernetes 和 AI
 
 ## 部署服务端
 
-在带 systemd、基于 glibc 的 Linux（amd64 / arm64）上执行：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash
-```
-
-安装输出会打印一次超级管理员 `admin` 的初始密码。服务默认只监听 `127.0.0.1:8080`：执行 `ssh -L 8080:127.0.0.1:8080 用户@服务器` 后打开 `http://localhost:8080`，或在前面放一个 HTTPS 反向代理。再次运行同一条命令即可升级。
-
-升级、备份、反向代理、外部数据库、健康检查和日志见[服务端部署说明](deploy/systemd/README.md)（英文）。
+本次发布不含服务端或设备代理，无法通过一键脚本安装这两个组件。已有服务端的维护说明见[服务端部署说明](deploy/systemd/README.md)（英文）。
 
 ## 文档
 

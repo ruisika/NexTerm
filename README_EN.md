@@ -10,7 +10,7 @@
 [![Release](https://img.shields.io/github/v/release/ruisika/NexTerm?color=516cd6)](https://github.com/ruisika/NexTerm/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**English** | [中文](README.md) · [Upstream website and demos](https://nexterm.work/) · [Download this fork](#install) · [Deploy the server](#deploy-the-server)
+**English** | [中文](README.md) · [Upstream website and demos](https://nexterm.work/) · [Download this fork](#install)
 
 </div>
 
@@ -45,16 +45,15 @@ See [Features](docs/features.en.md) for details. By default, sync is not end-to-
 
 ## Install
 
-| Platform | Get it (desktop and Android packages from [Releases](https://github.com/ruisika/NexTerm/releases/latest)) |
+This release includes six desktop installers. It excludes mobile apps, the server and the device agent.
+
+| Platform | [Download desktop installers](https://github.com/ruisika/NexTerm/releases/latest) |
 | --- | --- |
-| iPhone / iPad | This fork has no App Store, TestFlight or IPA distribution. |
 | Windows (amd64 / arm64) | `nexterm-desktop_windows_<arch>_x.y.z.exe` |
 | macOS (Apple Silicon / Intel) | `nexterm-desktop_macos_<arch>_x.y.z.dmg` |
 | Linux desktop (amd64 / arm64) | `nexterm-desktop_linux_<arch>_x.y.z.deb` |
-| Android 8.0+ (arm64) | `nexterm-desktop_android_arm64_x.y.z.apk` |
-| Linux server | See [Deploy the server](#deploy-the-server) |
 
-The desktop app checks for updates and verifies their Minisign signature before installing; an update takes effect when the app restarts. A Linux install from the `.deb` package is pointed to the new package instead of replacing system files in place. The Android app also reports new versions; download the APK and install it yourself. The APK shares the upstream application ID and has a different signing certificate. It cannot replace an upstream installation in place. Back up your data before switching.
+The desktop app checks for updates and verifies their Minisign signature before installing; an update takes effect when the app restarts. A Linux install from the `.deb` package is pointed to the new package instead of replacing system files in place.
 
 <details>
 <summary>Install tips</summary>
@@ -94,15 +93,7 @@ On phones and tablets, long-press in a terminal to select text, drag the handles
 
 ## Deploy the server
 
-On a glibc-based Linux with systemd (amd64 / arm64), run:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash
-```
-
-The installer prints the initial password of the `admin` super administrator once. The service listens on `127.0.0.1:8080`: run `ssh -L 8080:127.0.0.1:8080 user@server` and open `http://localhost:8080`, or put an HTTPS reverse proxy in front. Run the same command again to upgrade.
-
-See the [server guide](deploy/systemd/README.md) for upgrades, backup, reverse proxies, external databases, health checks and logging.
+The one-line installers require server and device agent packages that this release does not include. For existing deployments, see the [server guide](deploy/systemd/README.md).
 
 ## Documentation
 

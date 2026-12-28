@@ -13,6 +13,16 @@ const version = "9.9.9-rc.1";
 const tag = `v${version}`;
 const names = [...releaseArtifacts(version).keys(), "SHA256SUMS", "SHA256SUMS.minisig", "SHA256SUMS.minisign.pub"];
 
+test("the desktop release requires both architectures on macOS, Linux and Windows", () => {
+  const expected = ["amd64", "arm64"].flatMap((arch) => [
+    `nexterm-desktop_macos_${arch}_${version}.dmg`,
+    `nexterm-desktop_linux_${arch}_${version}.deb`,
+    `nexterm-desktop_windows_${arch}_${version}.exe`,
+  ]);
+  assert.deepEqual([...releaseArtifacts(version).keys()].sort(), expected.sort());
+  assert.ok(releaseArtifacts(version, false).has(`nexterm-desktop_android_arm64_${version}.apk`));
+});
+
 // fakeGitHub keeps one draft release. Each asset in `flaky` is stored on its first POST, which then answers 502 (as a
 // gateway timeout that still lands the upload), and the asset it stored stays out of listings for `listLag` list calls.
 function fakeGitHub({ flaky, listLag }) {

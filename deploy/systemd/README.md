@@ -19,18 +19,7 @@ The archive holds two units that share the listen address and data directory; en
 
 ## Install
 
-One line, as root:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash
-```
-
-It downloads the latest server archive from GitHub Releases, verifies it against `SHA256SUMS`, and runs the archive's `install.sh`. Options after `-s --` are passed through:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash -s -- --version x.y.z   # pin a version
-curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash -s -- --rollback        # undo the last upgrade
-```
+This fork’s desktop release has no server archive. The one-line installer cannot install this version. The following instructions apply only if you already have a server archive.
 
 From an extracted archive, run `sudo ./install.sh` in its directory.
 
@@ -87,7 +76,7 @@ When no super administrator exists at the first start (the bootstrap was skipped
 
 ## Upgrade
 
-Run the one-line installer again, or `sudo ./install.sh` from a newer archive. An existing `/opt/nexterm/nexterm-server`, `/etc/nexterm/*.env` or unit marks an upgrade, which:
+Run `sudo ./install.sh` from a newer archive. An existing `/opt/nexterm/nexterm-server`, `/etc/nexterm/*.env` or unit marks an upgrade, which:
 
 - replaces binaries, web assets and units, and removes lower-priority unit copies in `/usr/lib/systemd/system/` and `/lib/systemd/system/`;
 - keeps `/etc/nexterm/nexterm.env` and `onlyserver.env` unchanged, only adding a missing `NEXTERM_LISTEN`, `NEXTERM_AUTH` or `NEXTERM_WEB_ROOT` with the safe default, so an old install never falls back to the built-in `0.0.0.0:8080`. `NEXTERM_DATA_DIR` is pinned to the previous location when it holds data;

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { selectNativeMatrix } from "./helper-matrix.mjs";
+import { desktopOnly } from "./release-artifacts.mjs";
 
 // The Go tests are split into this many shards, each on its own runner. The race run costs about 3.5 times the plain
 // run, so it gets more shards; see .github/go-test-weights.json and .github/scripts/go-shards.mjs.
@@ -131,9 +132,8 @@ function planTrusted(files) {
   };
 }
 
-// planComplete is the whole suite: once a night ("complete"), and for a release tag, where the packages themselves
-// replace the mobile compile checks and a green nightly run of the same commit (raced) the race detector. "task verify:pr" leaves the rest of every suite to it.
-function planComplete({ release, iosSigning, raced }) {
+// Nightly checks mobile builds independently of the platforms distributed by release tags.
+function planComplete({ release, iosSigning, raced, onlyDesktop }) {
   return {
     scope: {
       quality: true,
@@ -147,8 +147,8 @@ function planComplete({ release, iosSigning, raced }) {
       native: true,
       mobile: !release,
       androidApp: !release,
-      packages: release,
-      iosDist: release && iosSigning,
+      packages: release && !onlyDesktop,
+      iosDist: release && !onlyDesktop && iosSigning,
       repro: true,
     },
     targets: selectNativeMatrix({ isPR: false }),
@@ -245,10 +245,10 @@ const JOB_SCOPES = {
 };
 
 // planCI selects the checks of one run. mode is "pull_request", "release" (a tag) or "complete" (nightly, by hand).
-export function planCI({ mode = "pull_request", files = [], labels = [], trusted = false, iosSigning = false, raced = false }) {
+export function planCI({ mode = "pull_request", files = [], labels = [], trusted = false, iosSigning = false, raced = false, onlyDesktop = desktopOnly }) {
   if (!["pull_request", "release", "complete"].includes(mode)) throw new Error(`unknown CI mode ${mode}`);
   const full = labels.includes("full-ci");
-  const plan = mode !== "pull_request" ? planComplete({ release: mode === "release", iosSigning, raced })
+  const plan = mode !== "pull_request" ? planComplete({ release: mode === "release", iosSigning, raced, onlyDesktop })
     : trusted && !full && !files.some((file) => CI_SETUP_FILES.test(file)) ? planTrusted(files) : planPullRequest({ files, full });
   const { scope } = plan;
   const groups = new Map();
