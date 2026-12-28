@@ -309,12 +309,6 @@ func (m *Manager) reconnectLoop(ctx context.Context, session *Session, generatio
 	// turn the backoff into a redial loop.
 	wakeable := true
 	for attempt := 0; attempt < m.reconnectMax; attempt++ {
-		if attempt > 0 {
-			// A wake that arrived while the previous attempt was still dialing was answered by that attempt. The
-			// first wait has no such attempt: a probe that lands as the reconnecting status is published must
-			// still cut the first backoff short.
-			signals.drain()
-		}
 		woken, err := waitReconnectBackoff(ctx, delay, signals, wakeable)
 		if err != nil {
 			lastErr = err
@@ -389,6 +383,9 @@ func (m *Manager) reconnectLoop(ctx context.Context, session *Session, generatio
 		}
 		if attempt+1 < m.reconnectMax {
 			delay = m.reconnectDelay(attempt + 1)
+			// Drain signals from this dial before publishing the next countdown. A retry
+			// triggered by that event belongs to the upcoming wait.
+			signals.drain()
 			event, current := m.reconnectRetryEvent(session, generation, lastErr, m.now().Add(delay))
 			if !current {
 				return lastErr

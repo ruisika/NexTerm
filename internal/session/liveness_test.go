@@ -590,6 +590,17 @@ func TestProbeLivenessCutsReconnectBackoffShort(t *testing.T) {
 func TestRetryReconnectNowEndsABackoffThatIgnoresProbes(t *testing.T) {
 	fixture := newLivenessFixture(t, time.Hour)
 	fixture.manager.jitter = func() float64 { return 0 }
+	// Retry as soon as the countdown is visible, before the reconnect loop starts its next wait.
+	retried, release := context.WithCancel(t.Context())
+	defer release()
+	emitter := fixture.manager.emitter
+	fixture.manager.emitter = EmitterFunc(func(ctx context.Context, event Event) error {
+		err := emitter.EmitSessionEvent(ctx, event)
+		if status, ok := event.Payload.(StatusEvent); ok && status.Status == StatusReconnecting && status.Attempt == 1 {
+			<-retried.Done()
+		}
+		return err
+	})
 	fixture.connector.failNext.Store(1)
 	if err := fixture.manager.StartReconnect(fixture.session.ID); err != nil {
 		t.Fatal(err)
@@ -607,6 +618,7 @@ func TestRetryReconnectNowEndsABackoffThatIgnoresProbes(t *testing.T) {
 	if _, err := fixture.manager.RetryReconnectNowFor(context.Background(), fixture.session.ID); err != nil {
 		t.Fatal(err)
 	}
+	release()
 	if connected := fixture.nextStatus(t); connected.Status != StatusConnected {
 		t.Fatalf("status after retry now = %+v, want connected", connected)
 	}
