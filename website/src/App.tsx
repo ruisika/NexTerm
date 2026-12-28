@@ -4,9 +4,8 @@ import {
   Server, ShieldCheck, Share2, SquareTerminal, Sun, Waypoints, type LucideIcon,
 } from "lucide-react";
 import { FeatureDemos, type DemoMode } from "./Demos";
-import { CopyCommand, DownloadPicker } from "./Download";
+import { CopyCommand, DownloadPicker, repository } from "./Download";
 
-const repository = "https://github.com/Hello-CTF/NexTerm";
 const blob = `${repository}/blob/master`;
 const mcpCommand = 'claude mcp add --transport http nexterm http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token>"';
 type Language = "zh" | "en";
@@ -87,7 +86,7 @@ const copy = {
       ["发给模型的内容能脱敏吗？", "能，但默认关闭：在「设置 → AI 信息脱敏」下载本地模型（约 147 MB）后开启。识别可能有遗漏，图片不会脱敏。"],
       ["同步是端到端加密吗？", "默认不是：登录时密码会发给服务端，运营者可以据此解密数据，所以请只登录你信任的服务端，并使用 HTTPS。\n从 2.1 版起，可以在 App 中为账号开启端到端加密，之后服务端无法读取同步数据。代价是浏览器只能管理账号；账号密钥和所有设备都丢失时，数据无法恢复。这是预览功能，尚未经过外部密码学专家审查，请先用测试账号试用。"],
       ["一定要部署服务端吗？", "不用，桌面 App 单独就能用。多设备同步、受管设备、分享和回放链接、浏览器访问，才需要自托管服务端。"],
-      ["手机和平板上能用吗？", "可以。iPhone 和 iPad 版在 App Store；Android 版（arm64，Android 8.0 及以上）下载 APK 安装。平板和展开的折叠屏可以分屏。\n移动端没有本机终端，可以连接 SSH 主机和受管设备，同样支持持久终端。在终端里长按选择文字，其他操作在终端工具栏的「⋯」菜单里。"],
+      ["手机和平板上能用吗？", "本版暂未发布 iPhone 和 iPad 安装包。Android 版（arm64，Android 8.0 及以上）下载 APK 安装。平板和展开的折叠屏可以分屏。\n移动端没有本机终端，可以连接 SSH 主机和受管设备，同样支持持久终端。在终端里长按选择文字，其他操作在终端工具栏的「⋯」菜单里。"],
       ["怎么清除这台设备上的数据？", "在「设置 → 账号与同步 → 清除本机数据」退出登录并删除本机保存的内容，服务端上的数据保留。只卸载桌面版时，本机数据默认保留。"],
       ["怎么让 Claude Code 用上 NexTerm？", "在「设置 → MCP 服务器」开启并创建令牌，把卡片里的命令或配置复制到客户端。令牌范围可选「只读」「操作（始终确认）」或「完整（遵循 AI 权限）」。"],
       ["服务端连不上 localhost 的 Ollama？", "多用户服务端默认不连接服务器本机。请超级管理员开启「允许连接服务器主机」。桌面和移动 App 不受影响。"],
@@ -159,7 +158,7 @@ const copy = {
       ["Can content be masked before it reaches the model?", "Yes, once you turn it on: download the local model in Settings → AI data masking (about 147 MB) and enable it. Detection can miss things, and images are not masked."],
       ["Is sync end-to-end encrypted?", "Not by default: your password reaches the server at sign-in, and its operator could decrypt your data with it, so use only a server you trust, over HTTPS.\nFrom version 2.1, you can turn on end-to-end encryption for an account in the app; the server can then no longer read the synced data. In return, the browser can only manage the account, and if you lose the account key and all your devices, the data is gone. This is a preview that outside cryptography experts have not reviewed, so try it with a test account first."],
       ["Do I have to run a server?", "No. The desktop app works on its own. You need the self-hosted server for sync across devices, managed devices, share and replay links, and browser access."],
-      ["Does it run on phones and tablets?", "Yes. The iPhone and iPad app is on the App Store; Android (arm64, Android 8.0 or later) installs from an APK. Tablets and unfolded foldables can show split panes.\nThe mobile apps have no local terminals; they connect to SSH hosts and managed devices, with persistent terminals as on the desktop. Long-press in a terminal to select text; the other actions are in the ⋯ menu of the terminal toolbar."],
+      ["Does it run on phones and tablets?", "This fork currently has no iPhone or iPad distribution. Android (arm64, Android 8.0 or later) installs from an APK. Tablets and unfolded foldables can show split panes.\nThe mobile apps have no local terminals; they connect to SSH hosts and managed devices, with persistent terminals as on the desktop. Long-press in a terminal to select text; the other actions are in the ⋯ menu of the terminal toolbar."],
       ["How do I erase the data on this device?", "Settings → Account and sync → Erase this device signs you out and deletes what the app stored here; data on the server is kept. Uninstalling the desktop app alone keeps this data by default."],
       ["How do I use NexTerm from Claude Code?", "Turn on Settings → MCP server, create a token, and copy the command or configuration from the card into your client. A token's scope is Read-only, Operate (always ask), or Full (follow AI permissions)."],
       ["The server can't reach Ollama on localhost?", "By default, a multi-user server does not connect to its own host. Have a super administrator turn on \"Allow connections to the server host\". Desktop and mobile apps are unaffected."],

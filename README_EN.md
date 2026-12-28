@@ -7,11 +7,10 @@
 **One self-hostable workbench for every server you run.**
 
 [![Website](https://img.shields.io/badge/website-nexterm.work-516cd6)](https://nexterm.work/)
-[![Release](https://img.shields.io/github/v/release/Hello-CTF/NexTerm?color=516cd6)](https://github.com/Hello-CTF/NexTerm/releases/latest)
-[![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-516cd6)](https://apps.apple.com/app/id6824263774)
+[![Release](https://img.shields.io/github/v/release/ruisika/NexTerm?color=516cd6)](https://github.com/ruisika/NexTerm/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**English** | [中文](README.md) · [Upstream website and demos](https://nexterm.work/) · [Download upstream builds](#install) · [Deploy the upstream server](#deploy-the-server)
+**English** | [中文](README.md) · [Upstream website and demos](https://nexterm.work/) · [Download this fork](#install) · [Deploy the server](#deploy-the-server)
 
 </div>
 
@@ -19,7 +18,7 @@
 
 Some of the features I requested in [NexTerm](https://github.com/Hello-CTF/NexTerm) were removed in later releases. I still need them, so I decided to bring them back one by one and maintain them here.
 
-This first revision starts from upstream commit [`ee4c01464`](https://github.com/Hello-CTF/NexTerm/commit/ee4c01464cd7c3e836a35ebaffc84bbe665eb461). None of those features have been restored yet. **The download links and installer on this page point to upstream releases.** The app also checks upstream for updates by default.
+This first revision starts from upstream commit [`ee4c01464`](https://github.com/Hello-CTF/NexTerm/commit/ee4c01464cd7c3e836a35ebaffc84bbe665eb461). None of those features have been restored yet. Downloads, updates and installers use [ruisika/NexTerm releases](https://github.com/ruisika/NexTerm/releases) with independent signing keys.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="website/public/images/shell-light.jpg" />
@@ -46,16 +45,16 @@ See [Features](docs/features.en.md) for details. By default, sync is not end-to-
 
 ## Install
 
-| Platform | Get it (desktop and Android packages from [Releases](https://github.com/Hello-CTF/NexTerm/releases/latest)) |
+| Platform | Get it (desktop and Android packages from [Releases](https://github.com/ruisika/NexTerm/releases/latest)) |
 | --- | --- |
-| iPhone / iPad | [App Store](https://apps.apple.com/app/id6824263774); join [TestFlight](https://testflight.apple.com/join/ds62pzPz) for early builds |
+| iPhone / iPad | This fork has no App Store, TestFlight or IPA distribution. |
 | Windows (amd64 / arm64) | `nexterm-desktop_windows_<arch>_x.y.z.exe` |
 | macOS (Apple Silicon / Intel) | `nexterm-desktop_macos_<arch>_x.y.z.dmg` |
 | Linux desktop (amd64 / arm64) | `nexterm-desktop_linux_<arch>_x.y.z.deb` |
 | Android 8.0+ (arm64) | `nexterm-desktop_android_arm64_x.y.z.apk` |
 | Linux server | See [Deploy the server](#deploy-the-server) |
 
-The desktop app checks for updates and verifies their Minisign signature before installing; an update takes effect when the app restarts. A Linux install from the `.deb` package is pointed to the new package instead of replacing system files in place. The Android app also reports new versions; download the APK and install it yourself.
+The desktop app checks for updates and verifies their Minisign signature before installing; an update takes effect when the app restarts. A Linux install from the `.deb` package is pointed to the new package instead of replacing system files in place. The Android app also reports new versions; download the APK and install it yourself. The APK shares the upstream application ID and has a different signing certificate. It cannot replace an upstream installation in place. Back up your data before switching.
 
 <details>
 <summary>Install tips</summary>
@@ -98,7 +97,7 @@ On phones and tablets, long-press in a terminal to select text, drag the handles
 On a glibc-based Linux with systemd (amd64 / arm64), run:
 
 ```bash
-curl -fsSL https://nexterm.work/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash
 ```
 
 The installer prints the initial password of the `admin` super administrator once. The service listens on `127.0.0.1:8080`: run `ssh -L 8080:127.0.0.1:8080 user@server` and open `http://localhost:8080`, or put an HTTPS reverse proxy in front. Run the same command again to upgrade.

@@ -376,7 +376,7 @@ export function effectiveReleaseChannel(
 }
 
 // The releases page is the fallback for every manual download; a check names the exact release page when it can.
-export const RELEASES_PAGE_URL = "https://github.com/Hello-CTF/NexTerm/releases";
+export const RELEASES_PAGE_URL = "https://github.com/ruisika/NexTerm/releases";
 
 export function releasePageURL(status: UpdateStatusDto | null): string {
   return status?.releaseUrl || RELEASES_PAGE_URL;

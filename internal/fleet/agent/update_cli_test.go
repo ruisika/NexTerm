@@ -199,7 +199,7 @@ func TestUpdateAliasAndEmbeddedRefusal(t *testing.T) {
 }
 
 func TestResolveLatestVersionParsesRedirect(t *testing.T) {
-	if got := latestReleaseURL(ReleaseBaseURL); got != "https://github.com/Hello-CTF/NexTerm/releases/latest" {
+	if got := latestReleaseURL(ReleaseBaseURL); got != "https://github.com/ruisika/NexTerm/releases/latest" {
 		t.Fatalf("latest url = %q", got)
 	}
 	cases := map[string]struct {

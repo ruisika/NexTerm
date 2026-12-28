@@ -45,7 +45,7 @@ concurrency:
 
 jobs:
   dispatch:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && github.event.repository.has_pages
     permissions:
       actions: write
     runs-on: ubuntu-latest
@@ -76,18 +76,20 @@ jobs:
         run: pnpm exec tsc -p website/tsconfig.json --noEmit && pnpm exec vite build --config website/vite.config.mjs
       # Vite empties _site, so the index is written after the build. A failed API request fails the job instead of
       # publishing an empty index.
+      # Forks without Pages still build the site, even before the first published release.
       - name: Write the release index
+        if: github.event.repository.has_pages
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node .github/scripts/pages-releases.mjs _site/releases.json
-      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+      - if: github.event.repository.has_pages && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
 
   deploy:
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    if: github.event.repository.has_pages && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     permissions:
       pages: write
       id-token: write

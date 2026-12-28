@@ -22,14 +22,14 @@ The archive holds two units that share the listen address and data directory; en
 One line, as root:
 
 ```sh
-curl -fsSL https://nexterm.work/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash
 ```
 
 It downloads the latest server archive from GitHub Releases, verifies it against `SHA256SUMS`, and runs the archive's `install.sh`. Options after `-s --` are passed through:
 
 ```sh
-curl -fsSL https://nexterm.work/install.sh | sudo bash -s -- --version x.y.z   # pin a version
-curl -fsSL https://nexterm.work/install.sh | sudo bash -s -- --rollback        # undo the last upgrade
+curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash -s -- --version x.y.z   # pin a version
+curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash -s -- --rollback        # undo the last upgrade
 ```
 
 From an extracted archive, run `sudo ./install.sh` in its directory.

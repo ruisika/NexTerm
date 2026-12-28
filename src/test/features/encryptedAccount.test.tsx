@@ -430,7 +430,7 @@ describe("the account page", () => {
     await openAccountPage();
     const encryption = document.querySelector<HTMLElement>("[data-testid=encryption-card]")!;
     expect(encryption.textContent).toContain("used in the NexTerm app");
-    expect(encryption.querySelector("a")?.getAttribute("href")).toBe("https://github.com/Hello-CTF/NexTerm/releases");
+    expect(encryption.querySelector("a")?.getAttribute("href")).toBe("https://github.com/ruisika/NexTerm/releases");
     expect(accountPage()!.textContent).toContain("alice");
     expect(accountPage()!.textContent).toContain("Regular user");
     expect(document.body.textContent).not.toContain("User management");

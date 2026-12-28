@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Apple, Check, Copy, Download, ExternalLink, Laptop, Monitor, Server, Smartphone, type LucideIcon } from "lucide-react";
 
-const repository = "https://github.com/Hello-CTF/NexTerm";
+const repo = "ruisika/NexTerm";
+export const repository = `https://github.com/${repo}`;
 const latestRelease = `${repository}/releases/latest`;
 const releasesPage = `${repository}/releases`;
-const installCommand = "curl -fsSL https://nexterm.work/install.sh | sudo bash";
-const appStoreLink = "https://apps.apple.com/app/id6824263774";
-const testFlightLink = "https://testflight.apple.com/join/ds62pzPz";
+const installCommand = `curl -fsSL https://raw.githubusercontent.com/${repo}/master/website/public/install.sh | sudo bash`;
 const quarantineCommand = "xattr -dr com.apple.quarantine /Applications/NexTerm.app";
 const serverGuide = { zh: `${repository}#部署服务端`, en: `${repository}/blob/master/README_EN.md#deploy-the-server` };
 
@@ -36,7 +35,7 @@ const text = {
     names: { windows: "Windows", macos: "macOS", linux: "Linux 桌面", server: "Linux 服务端", android: "Android", ios: "iOS / iPadOS" },
     archNames: { amd64: "x64", arm64: "ARM64" }, macArchNames: { amd64: "Intel", arm64: "Apple Silicon" },
     detected: "当前设备", choose: "选择系统",
-    download: "下载", appStore: "在 App Store 下载", testflight: "加入 TestFlight 抢先体验", version: "最新版本", loading: "正在获取最新版本…",
+    download: "下载", version: "最新版本", loading: "正在获取最新版本…",
     releases: "全部版本与更新记录", unavailable: "无法获取最新版本，请前往 Releases 下载。",
     copy: "复制", copied: "已复制", serverGuide: "访问、升级与配置说明",
     notes: {
@@ -44,15 +43,15 @@ const text = {
       macos: "打开后拖入「应用程序」。浏览器无法识别 Mac 芯片，Intel 机型请选择上方的「Intel」。提示无法验证开发者时，在「系统设置 → 隐私与安全性」选择「仍要打开」；提示已损坏时执行：",
       linux: "需要 GTK 4.14+ 与 WebKitGTK 6.0。下载后执行：",
       server: "在带 systemd 的 Linux 服务器（amd64 / arm64，不支持 Alpine 等 musl 发行版）上以 root 权限执行。服务默认只监听 127.0.0.1:8080。",
-      android: "支持 Android 8.0 及以上的 arm64 手机、平板和折叠屏，下载 APK 后安装。移动端没有本机终端和 MCP 服务器。",
-      ios: "日常使用请装 App Store 版；想提前试用新版本，可以加入 TestFlight。移动端没有本机终端和 MCP 服务器。",
+      android: "支持 Android 8.0 及以上的 arm64 手机、平板和折叠屏，下载 APK 后安装。签名与原版不同，无法直接覆盖安装，切换前请先备份数据。移动端没有本机终端和 MCP 服务器。",
+      ios: "本版暂未发布 App Store、TestFlight 或 IPA 安装包。",
     },
   },
   en: {
     names: { windows: "Windows", macos: "macOS", linux: "Linux desktop", server: "Linux server", android: "Android", ios: "iOS / iPadOS" },
     archNames: { amd64: "x64", arm64: "ARM64" }, macArchNames: { amd64: "Intel", arm64: "Apple Silicon" },
     detected: "This device", choose: "Choose a system",
-    download: "Download", appStore: "Download on the App Store", testflight: "Join TestFlight for early builds", version: "Latest version", loading: "Fetching the latest version…",
+    download: "Download", version: "Latest version", loading: "Fetching the latest version…",
     releases: "All releases and changelogs", unavailable: "The latest version could not be loaded; download it from Releases.",
     copy: "Copy", copied: "Copied", serverGuide: "Access, upgrade, and configuration guide",
     notes: {
@@ -60,8 +59,8 @@ const text = {
       macos: "Open it and drag NexTerm into Applications. Browsers cannot tell Mac chips apart, so on an Intel Mac pick Intel above. If macOS cannot verify the developer, choose Open Anyway in System Settings → Privacy & Security; if it reports the app is damaged, run:",
       linux: "Needs GTK 4.14+ and WebKitGTK 6.0. After downloading, run:",
       server: "On a Linux server with systemd (amd64 / arm64; musl distributions such as Alpine are not supported), run as root. The service listens on 127.0.0.1:8080 by default.",
-      android: "For arm64 phones, tablets, and foldables on Android 8.0 or later. Download the APK and install it. The mobile apps have no local terminals and no MCP server.",
-      ios: "Use the App Store version day to day, or join TestFlight to try new versions early. The mobile apps have no local terminals and no MCP server.",
+      android: "For arm64 phones, tablets, and foldables on Android 8.0 or later. The APK uses a different signature from upstream. Back up your data before switching builds. The mobile apps have no local terminals and no MCP server.",
+      ios: "This fork has no App Store, TestFlight or IPA distribution.",
     },
   },
 };
@@ -92,6 +91,8 @@ interface ReleaseEntry {
 }
 
 function toRelease(entry: ReleaseEntry): Release {
+  const prefix = `${releasesPage}/download/${entry.tag_name}/`;
+  if (entry.assets.some((asset) => !asset.browser_download_url.startsWith(prefix))) throw new Error("Unexpected release source");
   return { version: entry.tag_name.replace(/^v/, ""), assets: new Map(entry.assets.map((asset) => [asset.name, asset.browser_download_url])) };
 }
 
@@ -107,7 +108,7 @@ async function fetchLatestRelease(): Promise<Release> {
     if (!stable) throw new Error("release index has no stable release");
     return toRelease(stable);
   } catch {
-    const response = await fetch("https://api.github.com/repos/Hello-CTF/NexTerm/releases/latest", { headers: { Accept: "application/vnd.github+json" } });
+    const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } });
     if (!response.ok) throw new Error(`GitHub API ${response.status}`);
     return toRelease(await response.json() as ReleaseEntry);
   }
@@ -229,16 +230,6 @@ export function DownloadPicker({ language }: { language: Language }) {
           <div className="download-actions">
             <a className="button button-primary" href={assetUrl ?? latestRelease} target={assetUrl ? undefined : "_blank"} rel="noreferrer">
               <Download size={17} />{t.download} {t.names[platform.id]}{effectiveArch && platform.archs.length > 1 ? ` · ${archNames[effectiveArch]}` : ""}
-            </a>
-          </div>
-        )}
-        {platform.id === "ios" && (
-          <div className="download-actions">
-            <a className="button button-primary" href={appStoreLink} target="_blank" rel="noreferrer">
-              <Apple size={17} />{t.appStore}
-            </a>
-            <a className="button button-secondary" href={testFlightLink} target="_blank" rel="noreferrer">
-              {t.testflight}
             </a>
           </div>
         )}

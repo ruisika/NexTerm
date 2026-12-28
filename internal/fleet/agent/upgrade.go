@@ -30,7 +30,7 @@ import (
 
 // ReleaseBaseURL is the only official release source for self-upgrade: the domain is hardcoded, the server only reports
 // the version number in version_mismatch frames, and download URLs are never delivered by the server (supply-chain red line).
-const ReleaseBaseURL = "https://github.com/Hello-CTF/NexTerm/releases/download"
+const ReleaseBaseURL = "https://github.com/ruisika/NexTerm/releases/download"
 
 const (
 	checksumsFileName         = "SHA256SUMS"

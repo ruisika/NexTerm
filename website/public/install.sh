@@ -4,14 +4,14 @@
 # install.sh shipped inside the archive (first install or upgrade).
 set -euo pipefail
 
-REPO="Hello-CTF/NexTerm"
+REPO="ruisika/NexTerm"
 RELEASE_BASE="${NEXTERM_RELEASE_BASE:-https://github.com/$REPO/releases}"
 VERSION=""
 FORWARD=()
 
 usage() {
   cat <<'USAGE_EOF'
-Usage: curl -fsSL https://nexterm.work/install.sh | sudo bash -s -- [options]
+Usage: curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash -s -- [options]
 
 Options:
   --version X.Y.Z   install this release instead of the latest one
@@ -22,7 +22,7 @@ Any other option is passed to the archive's install.sh, for example
 
 Environment:
   NEXTERM_RELEASE_BASE    release URL prefix for mirrors
-                          (default https://github.com/Hello-CTF/NexTerm/releases)
+                          (default https://github.com/ruisika/NexTerm/releases)
   NEXTERM_ADMIN_PASSWORD  initial super-admin password on first install
   NEXTERM_ADMIN_USERNAME  super-admin name on first install (default admin)
 USAGE_EOF
@@ -40,7 +40,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(uname -s)" = "Linux" ] || fail "the NexTerm server installer supports Linux with systemd only"
-[ "$(id -u)" = "0" ] || fail "run as root, e.g. curl -fsSL https://nexterm.work/install.sh | sudo bash"
+[ "$(id -u)" = "0" ] || fail "run as root, e.g. curl -fsSL https://raw.githubusercontent.com/ruisika/NexTerm/master/website/public/install.sh | sudo bash"
 for tool in curl tar sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || fail "missing required command: $tool"
 done
