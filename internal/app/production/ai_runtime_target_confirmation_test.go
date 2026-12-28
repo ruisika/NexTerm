@@ -12,11 +12,87 @@ import (
 	"time"
 
 	"github.com/Hello-CTF/NexTerm/internal/ai/agent"
+	"github.com/Hello-CTF/NexTerm/internal/ai/guard"
 	"github.com/Hello-CTF/NexTerm/internal/ai/hitl"
 	"github.com/Hello-CTF/NexTerm/internal/ai/tools"
 	"github.com/Hello-CTF/NexTerm/internal/session"
 	"github.com/Hello-CTF/NexTerm/internal/store"
 )
+
+func TestConsoleQuestionThenAssetRename(t *testing.T) {
+	ctx := t.Context()
+	database, err := store.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	host := "web.example"
+	asset, err := database.AssetCreate(ctx, store.AssetInput{Kind: "ssh", Name: "web", Host: &host, Tags: "env:production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "edge"
+	update, err := json.Marshal(tools.AssetUpdateArgs{AssetID: asset.ID, ExpectedVersion: asset.UpdatedAt, Name: &name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request spawnScriptRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch {
+		case len(request.Tools) == 0:
+			spawnWriteContent(w, "Rename a host")
+		case !spawnHasRole(&request, "tool"):
+			spawnWriteToolCall(w, "ask", "ask_user", `{"question":"Which host and new name?"}`)
+		case strings.Contains(spawnLastToolText(&request), "web to edge"):
+			spawnWriteToolCall(w, "rename", "asset_update", string(update))
+		default:
+			spawnWriteContent(w, "done")
+		}
+	}))
+	t.Cleanup(provider.Close)
+	// The open session belongs to another host. The rename target is offline.
+	services, _ := composeRestartRuntime(t, database, provider.URL)
+	if err := services.Guard.Set(ctx, guard.Config{Mode: guard.FullAccess}); err != nil {
+		t.Fatal(err)
+	}
+	stream := &agent.SliceStream{}
+	run, err := services.Agent.Start(ctx, agent.ChatArgs{Message: "Rename a host", Scope: tools.Scope{Kind: tools.ScopeKindConsole}}, agent.StaticStream(stream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	question := waitOutcomeEvent(t, stream, "questionRequired")
+	if err := services.Agent.Answer(agent.Answer{JobID: run.JobID, CallID: question.ID, Nonce: question.Nonce, Text: "web to edge"}); err != nil {
+		t.Fatal(err)
+	}
+	confirm := waitOutcomeEvent(t, stream, "confirmRequired")
+	if confirm.Tool != "asset_update" || confirm.Preview == nil || !strings.Contains(confirm.Preview.Before, "name: web") || !strings.Contains(confirm.Preview.After, "name: edge") {
+		t.Fatalf("rename preview = %+v", confirm.Preview)
+	}
+	approval := agent.Confirmation{JobID: run.JobID, CallID: confirm.ID, Nonce: confirm.Nonce, Decision: "allow"}
+	if err := services.Agent.Confirm(approval); !errors.Is(err, hitl.ErrEnvironmentNamesMismatch) {
+		t.Fatalf("approval without the target's production challenge = %v", err)
+	}
+	if before, err := database.AssetGetLive(ctx, asset.ID); err != nil || before.Name != asset.Name {
+		t.Fatalf("asset before approval = %+v err=%v", before, err)
+	}
+	approval.EnvironmentNames = []string{"production"}
+	if err := services.Agent.Confirm(approval); err != nil {
+		t.Fatal(err)
+	}
+	waitOutcomeClosed(t, stream)
+	if completed, err := database.RunGet(ctx, run.JobID); err != nil || completed.Status != store.RunStatusCompleted || completed.Answer != "done" {
+		t.Fatalf("rename run = %+v err=%v", completed, err)
+	}
+	after, err := database.AssetGetLive(ctx, asset.ID)
+	if err != nil || after.Name != name || after.Host == nil || *after.Host != host {
+		t.Fatalf("asset after approval = %+v err=%v", after, err)
+	}
+}
 
 const crossAssetProductionCommand = "touch /tmp/nexterm-cross-asset-confirmation"
 

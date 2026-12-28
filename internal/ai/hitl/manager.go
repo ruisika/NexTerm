@@ -212,7 +212,7 @@ func (m *Manager) interruptRun(ctx context.Context, run *runState, target *adk.I
 	if !ok {
 		return Interrupt{}, ErrCheckpointNotFound
 	}
-	asset, err := m.resolveRequestAsset(ctx, run.id, input.Tool, parameters)
+	asset, err := m.resolveRequestAsset(ctx, run.id, input.Tool, input.Kind, parameters)
 	if err != nil {
 		return Interrupt{}, err
 	}
@@ -405,20 +405,16 @@ func (m *Manager) resumeRun(ctx context.Context, run *runState, resumer Resumer,
 	}
 	resumeAsset := ""
 	if m.assetResolver != nil || m.requestAssetResolver != nil {
-		// A request without asset evidence cannot be bound to the real asset
-		// identity; an unknown current identity is not a match either.
-		if interrupt.AssetID == "" {
+		// A question can ask which host to use. It grants no permission, but
+		// any asset binding it did have must still match when answered.
+		if interrupt.AssetID == "" && interrupt.Kind != KindQuestion {
 			run.mu.Unlock()
 			return Resume{}, nil, ErrAssetUnknown
 		}
-		current, err := m.resolveRequestAsset(ctx, run.id, interrupt.Tool, interrupt.Parameters)
+		current, err := m.resolveRequestAsset(ctx, run.id, interrupt.Tool, interrupt.Kind, interrupt.Parameters)
 		if err != nil {
 			run.mu.Unlock()
-			return Resume{}, nil, fmt.Errorf("hitl: resolve asset evidence: %w", err)
-		}
-		if strings.TrimSpace(current) == "" {
-			run.mu.Unlock()
-			return Resume{}, nil, ErrAssetUnknown
+			return Resume{}, nil, err
 		}
 		if current != interrupt.AssetID {
 			run.mu.Unlock()
@@ -834,10 +830,9 @@ func (m *Manager) uniqueNonce(runID string) (string, error) {
 	return "", errors.New("nonce generator repeatedly returned a duplicate")
 }
 
-// resolveRequestAsset returns the current asset evidence for the tool awaiting
-// confirmation from the configured resolver; with no resolver configured,
-// asset identity stays unknown.
-func (m *Manager) resolveRequestAsset(ctx context.Context, runID, tool string, parameters json.RawMessage) (string, error) {
+// With a resolver configured, confirmations require a verified target.
+// Questions may be asked in a conversation with no target yet.
+func (m *Manager) resolveRequestAsset(ctx context.Context, runID, tool string, kind Kind, parameters json.RawMessage) (string, error) {
 	if m.assetResolver == nil && m.requestAssetResolver == nil {
 		return "", nil
 	}
@@ -852,6 +847,9 @@ func (m *Manager) resolveRequestAsset(ctx context.Context, runID, tool string, p
 		return "", fmt.Errorf("hitl: resolve asset evidence: %w", err)
 	}
 	if strings.TrimSpace(asset) == "" {
+		if kind == KindQuestion {
+			return "", nil
+		}
 		return "", ErrAssetUnknown
 	}
 	return asset, nil

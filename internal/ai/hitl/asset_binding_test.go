@@ -97,6 +97,28 @@ func TestInterruptResumeBindsAssetEvidence(t *testing.T) {
 	}
 }
 
+func TestQuestionRetainsExistingAssetBinding(t *testing.T) {
+	resolver := &assetResolver{asset: "asset-a"}
+	h := newAssetHarness(t, resolver)
+	request, err := h.manager.Interrupt(t.Context(), &adk.InterruptCtx{ID: "target"}, InterruptInput{
+		RunID: "run", CheckpointID: "checkpoint", CallID: "ask", Tool: "ask_user", Kind: KindQuestion,
+		Question: &Question{Text: "Which name?"},
+	})
+	if err != nil || request.AssetID != "asset-a" {
+		t.Fatalf("question binding = %q err=%v", request.AssetID, err)
+	}
+	answer := answerFor("answer", request)
+	answer.Decision, answer.Text = "", "edge"
+	resolver.set("asset-b")
+	if _, _, err := h.manager.Resume(t.Context(), h.resumer, answer); !errors.Is(err, ErrAssetMismatch) {
+		t.Fatalf("answered after the asset changed: %v", err)
+	}
+	resolver.set("asset-a")
+	if _, _, err := h.manager.Resume(t.Context(), h.resumer, answer); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAnswerAssetClaimCannotOverrideEvidence(t *testing.T) {
 	h := newAssetHarness(t, &assetResolver{asset: "asset-a"})
 	request := h.interrupt(t, "target-one", "call-one", `{}`)
