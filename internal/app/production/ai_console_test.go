@@ -77,6 +77,35 @@ func TestConsoleScopeRejectsTargetsAndUnknownKinds(t *testing.T) {
 	}
 }
 
+func TestConsoleAssetUpdateBindsOnlyLiveOwnedAssets(t *testing.T) {
+	ctx := ipc.WithUserID(t.Context(), "owner-a")
+	database, err := store.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	asset, err := database.AssetCreate(ctx, store.AssetInput{Kind: "ssh", Name: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	services := &ProductionServices{Store: database}
+	scope := tools.Scope{Kind: tools.ScopeKindConsole}
+	args := json.RawMessage(`{"asset_id":"` + asset.ID + `","name":"edge"}`)
+	if got, err := aiRequestAsset(ctx, services, scope, "asset_update", args); err != nil || got != asset.ID {
+		t.Fatalf("update target = %q err=%v, want %q", got, err, asset.ID)
+	}
+	other := ipc.WithUserID(t.Context(), "owner-b")
+	if got, err := aiRequestAsset(other, services, scope, "asset_update", args); err == nil || got != "" {
+		t.Fatalf("foreign asset resolved to %q err=%v", got, err)
+	}
+	if err := database.AssetDelete(ctx, asset.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := aiRequestAsset(ctx, services, scope, "asset_update", args); err == nil || got != "" {
+		t.Fatalf("deleted asset resolved to %q err=%v", got, err)
+	}
+}
+
 func TestConsoleTerminalCreateConfirmationBindsTheSessionAsset(t *testing.T) {
 	ctx := ipc.WithUserID(context.Background(), "owner-a")
 	database, err := store.OpenInMemory(context.Background())

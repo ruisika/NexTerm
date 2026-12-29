@@ -73,6 +73,8 @@ See the [server guide](../deploy/systemd/README.md#outbound-connections) for the
 
 ## MCP server
 
+With "Selected SSH hosts only", NexTerm limits the tools and hosts available to each token. Calls check the asset ID, account ownership and current SSH destination. Listing alone exposes only the selected hosts' IDs, names, addresses and ports. With "Run commands" enabled, shell commands can access files and other resources available to the remote account. Use an SSH account with appropriate privileges. Access follows asset IDs, so review tokens before repointing an asset.
+
 The MCP server is off by default on the desktop and on the server. Every request needs a bearer token, including requests from `127.0.0.1`. A token secret is shown once, and only its SHA-256 is stored. A token's scope limits its client to read-only calls, or makes every operation that needs confirmation wait for you, or follows your AI permission settings; results pass through AI data masking like the assistant's.
 
 - **Desktop**: the setting and tokens stay on this computer and never sync; an `Origin` header is accepted only from the machine itself. Listening on all network interfaces uses plain HTTP, so use it only on a trusted network.

@@ -35,7 +35,7 @@ func TestSteerHandlerRunsBeforeCompactionAndPersistsOnce(t *testing.T) {
 	compactions := 0
 	compaction := newCompactionHandler(nil, window, func() { compactions++ })
 	handlers := []adk.ChatModelAgentMiddleware{
-		&steerHandler{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, runner: runner, current: current, runtime: &einoRuntime{}},
+		&steerHandler{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, runner: runner, current: current, runtime: &piRuntime{}},
 		compaction,
 	}
 	state := &adk.ChatModelAgentState{Messages: []*schema.Message{schema.SystemMessage("sys"), schema.UserMessage("start"),

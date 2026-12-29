@@ -15,7 +15,7 @@ const noop = () => {};
 
 // ConversationReadView renders a saved conversation with the dock's bubbles and tool groups, without any action that
 // would change it: no composer, no edit, retry, plan approval or confirmation.
-export function ConversationReadView({ record, running }: { record: ConversationRecord; running: boolean }) {
+export function ConversationReadView({ visible, record, running }: { visible: boolean; record: ConversationRecord; running: boolean }) {
   const { items, loading, error, reload } = record;
   const [windowSize, setWindowSize] = useState(READ_WINDOW);
   const [query, setQuery] = useState("");
@@ -121,6 +121,7 @@ export function ConversationReadView({ record, running }: { record: Conversation
           const bubble = showItem ? (
             <ChatBubble
               item={item}
+              visible={visible}
               streaming={false}
               planApproved={planApproved}
               onApprovePlan={noop}

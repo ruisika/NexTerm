@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
-import { clickButton, flush, mount, waitForRendered, type MountedView } from "./features/reactTestUtils";
+import { clickButton, deferred, flush, mount, waitForRendered, type MountedView } from "./features/reactTestUtils";
 
 const harness = vi.hoisted(() => ({
   handlers: new Map<string, (payload: unknown) => void>(),
@@ -12,7 +12,8 @@ const harness = vi.hoisted(() => ({
   sessionList: vi.fn(),
   listLive: vi.fn(),
   listDurable: vi.fn(),
-  fitChanged: true,
+  setVisible: vi.fn(),
+  fit: vi.fn(),
 }));
 
 vi.mock("../app/platform", () => ({
@@ -34,7 +35,7 @@ vi.mock("../ipc/commands", () => ({
     listDurable: harness.listDurable,
     write: vi.fn().mockResolvedValue(undefined),
     detach: vi.fn().mockResolvedValue(undefined),
-    setVisible: vi.fn().mockResolvedValue(undefined),
+    setVisible: harness.setVisible,
     closeTab: harness.closeTab,
   },
 }));
@@ -98,7 +99,7 @@ vi.mock("../features/terminal/XtermView", async () => {
           clear: () => {},
           getSelection: () => "",
           focus: () => {},
-          fit: () => harness.fitChanged,
+          fit: harness.fit,
           dimensions: () => ({ cols: 80, rows: 24 }),
         });
         (onAttachRef.current as ((id: string) => void) | undefined)?.("kernel-1");
@@ -156,7 +157,8 @@ beforeEach(() => {
   harness.sessionList.mockImplementation(async () => useUi.getState().sessions);
   harness.listLive.mockResolvedValue([]);
   harness.listDurable.mockResolvedValue([]);
-  harness.fitChanged = true;
+  harness.setVisible.mockResolvedValue(undefined);
+  harness.fit.mockReturnValue(true);
   useUi.setState({
     sessions: [
       {
@@ -494,9 +496,11 @@ describe("terminal overlay accessibility", () => {
       await flush();
     });
 
+    const visible = deferred<void>();
+    harness.setVisible.mockReturnValueOnce(visible.promise);
     vi.useFakeTimers();
     try {
-      act(() => {
+      await act(async () => {
         mounted!.root.render(
           createElement(TerminalPane, {
             sessionId: "s1",
@@ -505,6 +509,14 @@ describe("terminal overlay accessibility", () => {
             visible: true,
           }),
         );
+      });
+      expect(harness.setVisible).toHaveBeenCalledWith("kernel-1", true);
+      expect(harness.fit).not.toHaveBeenCalled();
+      expect(status("Switching terminal…")).toBeNull();
+
+      await act(async () => {
+        visible.resolve();
+        await visible.promise;
       });
       expect(status("Switching terminal…")).not.toBeNull();
 
@@ -518,7 +530,7 @@ describe("terminal overlay accessibility", () => {
   });
 
   it("does not show a switch overlay when fitting keeps the same size", async () => {
-    harness.fitChanged = false;
+    harness.fit.mockReturnValue(false);
     mounted = mount(
       createElement(TerminalPane, {
         sessionId: "s1",
@@ -531,7 +543,7 @@ describe("terminal overlay accessibility", () => {
       await flush();
     });
 
-    act(() => {
+    await act(async () => {
       mounted!.root.render(
         createElement(TerminalPane, {
           sessionId: "s1",
@@ -542,6 +554,7 @@ describe("terminal overlay accessibility", () => {
       );
     });
 
+    expect(harness.fit).toHaveBeenCalled();
     expect(status("Switching terminal…")).toBeNull();
   });
 });

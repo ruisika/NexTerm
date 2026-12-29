@@ -4,10 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
-	"github.com/Hello-CTF/NexTerm/internal/ids"
 	"github.com/Hello-CTF/NexTerm/internal/msg"
 	"github.com/Hello-CTF/NexTerm/internal/store/model"
 	"github.com/Hello-CTF/NexTerm/internal/store/query"
@@ -39,10 +39,28 @@ type OwnedToken struct {
 }
 
 func tokenFromModel(row *model.MCPToken) Token {
+	var hosts *HostAccess
+	if row.HostsJSON != nil {
+		hosts = &HostAccess{}
+		if err := json.Unmarshal([]byte(*row.HostsJSON), hosts); err != nil {
+			// Keep a broken row visible for revocation. An empty policy
+			// cannot authorize a request or a rotation.
+			hosts = &HostAccess{}
+		}
+	}
 	return Token{
-		ID: row.ID, OwnerID: row.OwnerID, Name: row.Name, Scope: TokenScope(row.Scope), Hash: row.Hash, PreviousHash: row.PreviousHash,
+		ID: row.ID, OwnerID: row.OwnerID, Name: row.Name, Scope: TokenScope(row.Scope), Hosts: hosts, Hash: row.Hash, PreviousHash: row.PreviousHash,
 		PreviousUntil: row.PreviousUntil, CreatedAt: row.CreatedAt, RotatedAt: row.RotatedAt, ExpiresAt: row.ExpiresAt, LastUsedAt: row.LastUsedAt,
 	}
+}
+
+// Administrators can revoke an account's token without seeing its asset inventory.
+func adminToken(row *model.MCPToken, now time.Time) OwnedToken {
+	info := tokenFromModel(row).Info(now)
+	if info.Hosts != nil {
+		info.Hosts.AssetIDs = nil
+	}
+	return OwnedToken{TokenInfo: info, OwnerID: row.OwnerID}
 }
 
 func (s *DBTokens) List(ctx context.Context, ownerID string) ([]TokenInfo, error) {
@@ -72,7 +90,7 @@ func (s *DBTokens) ListAll(ctx context.Context) ([]OwnedToken, error) {
 	now := s.now()
 	result := make([]OwnedToken, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, OwnedToken{TokenInfo: tokenFromModel(row).Info(now), OwnerID: row.OwnerID})
+		result = append(result, adminToken(row, now))
 	}
 	return result, nil
 }
@@ -106,13 +124,20 @@ func (s *DBTokens) Create(ctx context.Context, ownerID string, spec TokenSpec) (
 	if err != nil {
 		return "", TokenInfo{}, err
 	}
-	secret, hash, err := newSecret()
+	secret, hash, err := newSecret(spec.Hosts)
 	if err != nil {
 		return "", TokenInfo{}, err
 	}
 	row := &model.MCPToken{
-		ID: ids.New(), OwnerID: ownerID, Name: spec.Name, NameKey: dbNameKey(spec.Name), Scope: string(spec.Scope), Hash: hash,
+		ID: newTokenID(spec.Hosts), OwnerID: ownerID, Name: spec.Name, NameKey: dbNameKey(spec.Name), Scope: string(spec.Scope), Hash: hash,
 		CreatedAt: now.UnixMilli(), ExpiresAt: spec.ExpiresAt,
+	}
+	if spec.Hosts != nil {
+		encoded, err := json.Marshal(spec.Hosts)
+		if err != nil {
+			return "", TokenInfo{}, err
+		}
+		row.HostsJSON = new(string(encoded))
 	}
 	token := s.q.MCPToken
 	taken := func() (bool, error) {
@@ -158,18 +183,24 @@ func (s *DBTokens) Rotate(ctx context.Context, ownerID, id string, grace time.Du
 	if ownerID == "" {
 		return "", TokenInfo{}, errNoOwner
 	}
-	secret, hash, err := newSecret()
-	if err != nil {
-		return "", TokenInfo{}, err
-	}
 	now := s.now()
+	var secret string
 	var info TokenInfo
-	err = s.q.Transaction(func(tx *query.Query) error {
+	err := s.q.Transaction(func(tx *query.Query) error {
 		token := tx.MCPToken
 		row, err := token.WithContext(ctx).Where(token.ID.Eq(id), token.OwnerID.Eq(ownerID)).First()
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrTokenNotFound
 		}
+		if err != nil {
+			return err
+		}
+		current := tokenFromModel(row)
+		if !current.validPolicy() {
+			return errInvalidHostPolicy
+		}
+		var hash string
+		secret, hash, err = newSecret(current.Hosts)
 		if err != nil {
 			return err
 		}
@@ -184,8 +215,8 @@ func (s *DBTokens) Rotate(ctx context.Context, ownerID, id string, grace time.Du
 		if result.RowsAffected != 1 {
 			return msg.New("The token was changed meanwhile; try again")
 		}
-		row.PreviousHash, row.PreviousUntil, row.Hash, row.RotatedAt = row.Hash, now.Add(grace).UnixMilli(), hash, now.UnixMilli()
-		info = tokenFromModel(row).Info(now)
+		current.PreviousHash, current.PreviousUntil, current.Hash, current.RotatedAt = current.Hash, now.Add(grace).UnixMilli(), hash, now.UnixMilli()
+		info = current.Info(now)
 		return nil
 	})
 	if err != nil {
@@ -226,7 +257,7 @@ func (s *DBTokens) RevokeAny(ctx context.Context, id string) (OwnedToken, error)
 	if result.RowsAffected == 0 {
 		return OwnedToken{}, ErrTokenNotFound
 	}
-	return OwnedToken{TokenInfo: tokenFromModel(row).Info(s.now()), OwnerID: row.OwnerID}, nil
+	return adminToken(row, s.now()), nil
 }
 
 // RevokeOwner deletes every token of an account, current and rotated-out secrets alike, and returns how many.
@@ -262,7 +293,7 @@ func (s *DBTokens) Verify(ctx context.Context, secret string) (Token, time.Time,
 	for _, row := range rows {
 		found := tokenFromModel(row)
 		until, matched := found.Match(presented, now)
-		if !matched || found.OwnerID == "" {
+		if !matched || found.OwnerID == "" || !found.acceptsSecret(secret) {
 			continue
 		}
 		nowMS := now.UnixMilli()

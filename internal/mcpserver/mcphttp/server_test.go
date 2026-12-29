@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Hello-CTF/NexTerm/internal/ai/tools"
+	"github.com/Hello-CTF/NexTerm/internal/ids"
 	"github.com/Hello-CTF/NexTerm/internal/mcpserver"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -50,7 +51,6 @@ func (f *fakeExecutor) Call(ctx context.Context, caller mcpserver.Caller, name s
 		f.ended <- ctx.Err()
 		return mcpserver.CallResult{Text: "ended", IsError: true}, nil
 	case "confirm":
-		f.started <- name
 		_, err := f.approvals.Ask(ctx, mcpserver.Approval{TokenID: caller.TokenID, TokenName: caller.TokenName, Tool: name})
 		f.ended <- err
 		return mcpserver.CallResult{Text: "refused", IsError: true}, nil
@@ -62,7 +62,16 @@ func (f *fakeExecutor) Call(ctx context.Context, caller mcpserver.Caller, name s
 }
 
 func newFakeExecutor() *fakeExecutor {
-	return &fakeExecutor{approvals: mcpserver.NewApprovals(time.Minute, nil, nil), started: make(chan string, 64), ended: make(chan error, 64)}
+	f := &fakeExecutor{started: make(chan string, 64), ended: make(chan error, 64)}
+	// Ask publishes changes serially. A confirmation is ready only once it appears in the pending list.
+	waiting := 0
+	f.approvals = mcpserver.NewApprovals(time.Minute, nil, func(_ string, pending []mcpserver.Approval) {
+		if len(pending) > waiting {
+			f.started <- "confirm"
+		}
+		waiting = len(pending)
+	})
+	return f
 }
 
 func (f *fakeExecutor) SessionClosed(sessionID string) {
@@ -227,25 +236,11 @@ func TestServerBindsOnlyTheLoopbackInterface(t *testing.T) {
 	if h.status.Address != mcpserver.AddressLoopback || !strings.HasPrefix(h.status.URL, "http://127.0.0.1:") {
 		t.Fatalf("status = %+v", h.status)
 	}
-	addresses, err := net.InterfaceAddrs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	checked := 0
-	for _, address := range addresses {
-		ip, _, err := net.ParseCIDR(address.String())
-		if err != nil || ip.To4() == nil || ip.IsLoopback() {
-			continue
-		}
-		checked++
-		connection, err := net.DialTimeout("tcp4", net.JoinHostPort(ip.String(), strconv.Itoa(h.status.Port)), time.Second)
-		if err == nil {
-			_ = connection.Close()
-			t.Errorf("the loopback server accepted a connection on %s", ip)
-		}
-	}
-	if checked == 0 {
-		t.Log("no non-loopback IPv4 address to probe")
+	// The status reports the kernel's bound socket address. Dialing each interface can instead reach
+	// a local VPN's transparent proxy, even on a port with no listener on that interface.
+	secret, _ := h.token(t, "loopback")
+	if status := h.post(t, map[string]string{"Authorization": "Bearer " + secret}); status != http.StatusOK {
+		t.Fatalf("loopback client status = %d", status)
 	}
 }
 
@@ -273,6 +268,9 @@ func TestServerOnAllInterfacesAcceptsNetworkClients(t *testing.T) {
 		t.Fatalf("server did not start: %+v", h.status)
 	}
 	t.Cleanup(h.server.Close)
+	if h.status.Address != mcpserver.AddressAll {
+		t.Fatalf("expected a wildcard listener, got %+v", h.status)
+	}
 	secret, _ := h.token(t, "remote")
 	h.status.URL = "http://" + net.JoinHostPort(lan.String(), strconv.Itoa(h.status.Port)) + mcpserver.Path
 	if status := h.post(t, map[string]string{"Authorization": "Bearer " + secret}); status != http.StatusOK {
@@ -352,6 +350,80 @@ func TestServerListsAndCallsToolsWithTheCaller(t *testing.T) {
 			t.Fatalf("closed sessions = %v, want %s", closed, sessionID)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestServerHostToolCatalogs(t *testing.T) {
+	h := newServerHarness(t)
+	for _, test := range []struct {
+		name string
+		exec bool
+	}{
+		{"hosts", false},
+		{"commands", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			assetID := ids.New()
+			hosts := &mcpserver.HostAccess{AssetIDs: []string{assetID}, Exec: test.exec, AutoConnect: test.exec}
+			secret, info, err := h.tokens.Create(ctx, "", mcpserver.TokenSpec{Name: test.name, Scope: mcpserver.ScopeOperate, Hosts: hosts})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session := connect(t, h.status.URL, secret)
+			defer session.Close()
+			if got := session.InitializeResult().Instructions; !strings.Contains(got, "list_hosts") || strings.Contains(got, "terminal_list") {
+				t.Fatalf("instructions = %q", got)
+			}
+			listed, err := session.ListTools(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, tool := range listed.Tools {
+				names = append(names, tool.Name)
+				if tool.Name == "list_hosts" && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
+					t.Fatal("list_hosts should indicate read-only access")
+				}
+			}
+			slices.Sort(names)
+			want := []string{"list_hosts"}
+			if test.exec {
+				want = []string{"exec_command", "list_hosts"}
+			}
+			if !slices.Equal(names, want) {
+				t.Fatalf("tools = %v, want %v", names, want)
+			}
+			for _, name := range []string{"list_hosts", "exec_command", "list_assets"} {
+				args := map[string]any{}
+				if name == "exec_command" {
+					args = map[string]any{"asset_id": assetID, "command": "pwd"}
+				}
+				result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+				if (err == nil && !result.IsError) != slices.Contains(want, name) {
+					t.Fatalf("%s = %+v, %v", name, result, err)
+				}
+			}
+			h.executor.mu.Lock()
+			calls := slices.Clone(h.executor.calls)
+			h.executor.mu.Unlock()
+			var dispatched int
+			for _, caller := range calls {
+				if caller.TokenID != info.ID {
+					continue
+				}
+				dispatched++
+				if caller.Hosts == nil || !slices.Equal(caller.Hosts.AssetIDs, hosts.AssetIDs) || caller.Hosts.Exec != hosts.Exec || caller.Hosts.AutoConnect != hosts.AutoConnect {
+					t.Fatalf("host policy = %+v, want %+v", caller.Hosts, hosts)
+				}
+				if raw, err := json.Marshal(caller); err != nil || bytes.Contains(raw, []byte(assetID)) {
+					t.Fatalf("serialized caller = %s, %v", raw, err)
+				}
+			}
+			if dispatched != len(want) {
+				t.Fatalf("executor received %d calls, want %d", dispatched, len(want))
+			}
+		})
 	}
 }
 

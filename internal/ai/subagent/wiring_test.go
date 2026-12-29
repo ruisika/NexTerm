@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Hello-CTF/NexTerm/internal/ai/guard"
+	"github.com/Hello-CTF/NexTerm/internal/ai/pirunner"
 	"github.com/Hello-CTF/NexTerm/internal/ai/subagent"
 	"github.com/Hello-CTF/NexTerm/internal/ai/tools"
 	"github.com/Hello-CTF/NexTerm/internal/transport/base"
@@ -100,7 +101,7 @@ func runWireAgent(ctx context.Context, t *testing.T, execution *tools.Execution,
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
+	agent, err := pirunner.New(ctx, &adk.ChatModelAgentConfig{
 		Name: "wire-parent", Description: "dispatcher test", Instruction: "test", Model: chat, MaxIterations: 8,
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: einoTools, ExecuteSequentially: true}},
 	})

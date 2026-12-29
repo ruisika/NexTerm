@@ -7,6 +7,7 @@ import (
 
 	"github.com/Hello-CTF/NexTerm/internal/ipc"
 	"github.com/Hello-CTF/NexTerm/internal/msg"
+	"github.com/Hello-CTF/NexTerm/internal/remotedesktop"
 	"github.com/Hello-CTF/NexTerm/internal/store"
 	"github.com/Hello-CTF/NexTerm/internal/vault"
 	"gorm.io/gorm"
@@ -46,16 +47,26 @@ type credentialUpdateRequest struct {
 	Passphrase *string `json:"passphrase"`
 }
 
+type credentialAccountDTO struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Username string `json:"username"`
+	Host     string `json:"host"`
+	Port     *int32 `json:"port"`
+}
+
 type credentialDTO struct {
-	ID            string           `json:"id"`
-	Name          string           `json:"name"`
-	Kind          string           `json:"kind"`
-	CreatedAt     int64            `json:"createdAt"`
-	UpdatedAt     int64            `json:"updatedAt"`
-	UsedBy        []store.AssetRef `json:"usedBy"`
-	Source        *string          `json:"source"`
-	RefPath       *string          `json:"refPath"`
-	HasPassphrase bool             `json:"hasPassphrase"`
+	ID            string                 `json:"id"`
+	Name          string                 `json:"name"`
+	Kind          string                 `json:"kind"`
+	CreatedAt     int64                  `json:"createdAt"`
+	UpdatedAt     int64                  `json:"updatedAt"`
+	UsedBy        []store.AssetRef       `json:"usedBy"`
+	Accounts      []credentialAccountDTO `json:"accounts,omitempty"`
+	Source        *string                `json:"source"`
+	RefPath       *string                `json:"refPath"`
+	HasPassphrase bool                   `json:"hasPassphrase"`
 }
 
 type revealedCredentialDTO struct {
@@ -181,6 +192,11 @@ func registerVaultCommands(dispatcher *ipc.Dispatcher, credentialVault *vault.Va
 				if decryptFailures > 0 {
 					reportAppError(ctx, events, "vault", msg.Sprintf("%d credentials failed to decrypt, so their source and passphrase information cannot be shown; check the credential vault status or save these credentials again", decryptFailures), nil)
 				}
+				if unlocked {
+					if err := addCredentialAccounts(ctx, database, result); err != nil {
+						return nil, err
+					}
+				}
 				return result, nil
 			})
 		},
@@ -278,6 +294,60 @@ func registerVaultCommands(dispatcher *ipc.Dispatcher, credentialVault *vault.Va
 		if err := register(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// UsedBy tracks direct references (including groups), while accounts show the
+// assets that use the password for login after applying group defaults.
+func addCredentialAccounts(ctx context.Context, database *store.Store, credentials []credentialDTO) error {
+	passwords := make(map[string]*credentialDTO)
+	for i := range credentials {
+		if credentials[i].Kind == "password" {
+			passwords[credentials[i].ID] = &credentials[i]
+		}
+	}
+	if len(passwords) == 0 {
+		return nil
+	}
+	rows, err := database.AssetList(ctx, false)
+	if err != nil {
+		return err
+	}
+	for _, asset := range database.ResolveAssets(ctx, rows) {
+		credential := passwords[stringValue(asset.CredID)]
+		if credential == nil {
+			continue
+		}
+		switch asset.Kind {
+		case "ssh", "docker":
+			// Key authentication can also reference a password as a key passphrase.
+			switch stringValue(asset.AuthKind) {
+			case "password", "keyboard-interactive":
+			case "":
+				if asset.KeyPath != nil {
+					continue
+				}
+			default:
+				continue
+			}
+		case "winrm", "rdp", "vnc", "mysql", "postgres", "redis":
+			if stringValue(asset.AuthKind) == store.AuthKindNone {
+				continue
+			}
+			if asset.Kind == "rdp" || asset.Kind == "vnc" {
+				options, err := remotedesktop.ParseOptions(asset.OptionsJSON)
+				if err != nil || options.PromptPassword {
+					continue
+				}
+			}
+		default:
+			continue
+		}
+		credential.Accounts = append(credential.Accounts, credentialAccountDTO{
+			ID: asset.ID, Name: asset.Name, Kind: asset.Kind,
+			Username: asset.ConnectionUsername(), Host: stringValue(asset.Host), Port: asset.Port,
+		})
 	}
 	return nil
 }

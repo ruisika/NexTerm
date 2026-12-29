@@ -115,7 +115,7 @@ export {
   sanitizeRemoteTabTitle,
   takePendingDirectory,
   useActiveWorkspace,
-  useCredentialsTabId,
+  useCredentialsTab,
 } from "./store/tabActions";
 export { READINESS_QUERY_TIMEOUT_MS, fallbackTerminalReason, forgetDurableReadiness, forgetLocalDurableReadiness, noteHelperProgress } from "./store/durableReadiness";
 export {
@@ -146,6 +146,7 @@ export {
   connectAsset,
   connectDevice,
   deviceAssetId,
+  ensureVaultUnlocked,
   isAssetConnecting,
   noticeLiveAssetEdit,
   reconnectDeadHost,

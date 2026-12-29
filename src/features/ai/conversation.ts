@@ -73,6 +73,7 @@ export type ChatItem =
       display: string;
       summary?: string;
       text?: string;
+      assetIds?: string[];
       ok?: boolean;
       exitCode?: number | null;
       panic?: boolean;
@@ -135,6 +136,12 @@ export type ChatItem =
     });
 
 export type ToolItem = Extract<ChatItem, { role: "tool" }>;
+
+function resultAssetIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || !value.length || !value.every((id) => typeof id === "string" && id.trim())) return undefined;
+  return [...new Set<string>(value)];
+}
+
 export type ConfirmItem = Extract<ChatItem, { role: "confirm" }>;
 export type QuestionItem = Extract<ChatItem, { role: "question" }>;
 export type InteractionItem = ConfirmItem | QuestionItem;
@@ -693,6 +700,7 @@ export function applyAiEvent(
           ...target,
           summary: ev.summary as string,
           text: textOf(ev),
+          assetIds: resultAssetIds(ev.assetIds),
           ok: ev.ok as boolean,
           exitCode: ev.exitCode as number | null,
           panic: ev.panic === true,
@@ -1084,6 +1092,7 @@ export function historyToItems(
         const patch = {
           summary: historyString(raw, "summary"),
           text: historyString(raw, "text"),
+          assetIds: resultAssetIds(historyField(raw, "assetIds")),
           ok: historyField(raw, "ok") === true,
           exitCode: typeof exitCode === "number" && Number.isFinite(exitCode) ? exitCode : null,
           panic: historyField(raw, "panic") === true,

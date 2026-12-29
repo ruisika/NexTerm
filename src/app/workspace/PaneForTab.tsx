@@ -304,7 +304,7 @@ export const PaneForTab = memo(function PaneForTab({
         </Lazy>
       );
     case "credentials":
-      return <Lazy><CredentialsPanel credId={tab.credId} /></Lazy>;
+      return <Lazy><CredentialsPanel credId={tab.credId} accountId={tab.credentialAssetId} visible={active} /></Lazy>;
     default:
       return <EmptyState />;
   }

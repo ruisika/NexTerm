@@ -142,7 +142,7 @@ func TestResumeOfAFinishedStream(t *testing.T) {
 	}
 	err := client.Migrate(context.Background(), h.carrier().client())
 	if result := h.next(); !isReset(result.err, ResetFinished) {
-		t.Fatalf("accept = %+v; want a finished answer", result)
+		t.Fatalf("accept = %v; want a finished answer", result.err)
 	}
 	if !errors.Is(err, errFinished) {
 		t.Fatalf("resume of a finished stream = %v", err)
@@ -151,5 +151,15 @@ func TestResumeOfAFinishedStream(t *testing.T) {
 	case <-client.Done():
 	default:
 		t.Fatal("client stream did not end")
+	}
+
+	// A RESUME can look up the live stream just before completion removes it.
+	// Keep that reference in a separate registry to exercise the same ordering without a timing race.
+	pending := newHarness(t, ServerOptions{}, "file")
+	pending.server.streams[client.sid] = agent.(*Stream)
+	frame := resumeFrame{sid: client.sid, gen: 2, recv: 1}
+	frame.mac = resumeMAC(client.key, frame.sid, frame.gen, frame.recv)
+	if err := resumeWith(t, pending, "file", frame); !isReset(err, ResetFinished) {
+		t.Fatalf("resume already in progress = %v; want a finished answer", err)
 	}
 }

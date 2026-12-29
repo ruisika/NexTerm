@@ -18,6 +18,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/Hello-CTF/NexTerm/internal/ai/compact"
+	"github.com/Hello-CTF/NexTerm/internal/ai/pirunner"
 	"github.com/Hello-CTF/NexTerm/internal/ai/provider"
 	"github.com/Hello-CTF/NexTerm/internal/ai/usage"
 )
@@ -381,7 +382,7 @@ func (m *Manager) execute(current *task, request Request, scope Scope, allowed m
 		guard, toolsConfig.UnknownToolsHandler = m.config.ToolSafety(names)
 		handlers = append(handlers, guard)
 	}
-	agent, err := adk.NewChatModelAgent(current.ctx, &adk.ChatModelAgentConfig{
+	agent, err := pirunner.New(current.ctx, &adk.ChatModelAgentConfig{
 		Name:          current.handle.ID,
 		Description:   "Bounded isolated task",
 		Instruction:   instruction,

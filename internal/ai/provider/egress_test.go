@@ -14,14 +14,17 @@ import (
 	"github.com/Hello-CTF/NexTerm/internal/netguard/netguardtest"
 )
 
-func clearProxyEnvironment(t *testing.T) {
+func isolateHTTPProxy(t *testing.T) {
 	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
 		t.Setenv(name, "")
 	}
+	// All requests here use HTTP. An explicit HTTPS-only setting keeps
+	// netproxy from falling back to the machine's proxy on macOS.
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 }
 
 func TestEgressPolicyOnTheProviderBaseURL(t *testing.T) {
-	clearProxyEnvironment(t)
+	isolateHTTPProxy(t)
 	netguardtest.Run(t, func(ctx context.Context, egress *netguard.Egress, host string, port int) error {
 		client, err := NewClient(Config{Kind: KindOpenAI, BaseURL: "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/v1", APIKey: "k", Model: "m"}, WithEgress(egress))
 		if err != nil {
@@ -36,7 +39,7 @@ func TestEgressPolicyOnTheProviderBaseURL(t *testing.T) {
 }
 
 func TestEgressPolicyOnTheProfileProxy(t *testing.T) {
-	clearProxyEnvironment(t)
+	isolateHTTPProxy(t)
 	netguardtest.Run(t, func(ctx context.Context, egress *netguard.Egress, host string, port int) error {
 		proxy := "http://" + net.JoinHostPort(host, strconv.Itoa(port))
 		client, err := NewClient(Config{Kind: KindOpenAI, BaseURL: "http://8.8.8.8/v1", APIKey: "k", Model: "m", Proxy: &proxy}, WithEgress(egress))
@@ -57,7 +60,7 @@ func TestEgressPolicyBehindTheOperatorProxy(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":[{"id":"m"}]}`)
 	}))
 	defer proxy.Close()
-	clearProxyEnvironment(t)
+	isolateHTTPProxy(t)
 	t.Setenv("HTTP_PROXY", proxy.URL)
 	egress := netguardtest.New(&netguardtest.Switches{}, &netguardtest.Resolver{})
 	client, err := NewClient(Config{Kind: KindOpenAI, BaseURL: "http://8.8.8.8/v1", APIKey: "k", Model: "m"}, WithEgress(egress))

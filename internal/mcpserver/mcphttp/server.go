@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hello-CTF/NexTerm/internal/ai/tools"
 	"github.com/Hello-CTF/NexTerm/internal/mcpserver"
 	"github.com/Hello-CTF/NexTerm/internal/msg"
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -41,10 +42,9 @@ var errTooManyCalls = msg.New("Too many calls of this client are running; try ag
 // Handler serves MCP clients on an HTTP server it does not own: the desktop's own listener, or the browser-mode
 // server's mux.
 type Handler struct {
-	config   mcpserver.HandlerConfig
-	mcp      *mcp.Server
-	sessions *mcp.StreamableHTTPHandler
-	http     http.Handler
+	config  mcpserver.HandlerConfig
+	servers []*mcp.Server
+	http    http.Handler
 
 	// callsMu guards the running calls and the token and owner each session belongs to.
 	callsMu       sync.Mutex
@@ -82,33 +82,58 @@ func newHandler(ctx context.Context, config mcpserver.HandlerConfig) (*Handler, 
 		config.Version = "dev"
 	}
 	h := &Handler{config: config, calls: map[string]int{}, ownerCalls: map[string]int{}, running: map[*runningCall]struct{}{}, sessionTokens: map[string]sessionToken{}}
-	server := mcp.NewServer(&mcp.Implementation{Name: "nexterm", Title: "NexTerm", Version: config.Version}, &mcp.ServerOptions{
-		Instructions: mcpserver.Instructions,
-	})
-	server.AddReceivingMiddleware(h.trackSession)
 	schemas, err := config.Executor.Tools(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, schema := range schemas {
-		name := schema.Name
-		server.AddTool(&mcp.Tool{Name: name, Description: schema.Description, InputSchema: schema.Parameters}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return h.call(ctx, request, name)
-		})
-	}
-	h.mcp = server
-	// The SDK refuses a non-loopback Host on a loopback connection against DNS rebinding. The desktop keeps that; the
-	// browser-mode server runs behind a reverse proxy on a loopback address and checks Host and Origin itself.
-	h.sessions = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
-		SessionTimeout: sessionIdleTimeout, DisableLocalhostProtection: !config.LoopbackOrigins,
+	// Separate session stores bind every request, including tools/list, to the catalog its token grants today.
+	// A change of catalog requires a new handshake even when the token ID did not change.
+	standard := h.catalog(mcpserver.Instructions, schemas)
+	listOnly := h.catalog(mcpserver.HostInstructions, mcpserver.HostTools(false))
+	withExec := h.catalog(mcpserver.HostInstructions, mcpserver.HostTools(true))
+	route := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caller, ok := tokenCaller(auth.TokenInfoFromContext(r.Context()))
+		switch {
+		case !ok:
+			http.Error(w, "invalid token", http.StatusUnauthorized)
+		case caller.Hosts == nil:
+			standard.ServeHTTP(w, r)
+		case caller.Hosts.Exec:
+			withExec.ServeHTTP(w, r)
+		default:
+			listOnly.ServeHTTP(w, r)
+		}
 	})
 	// The bearer secret is checked before the body is read: an unauthenticated client gets nothing buffered.
-	var handler http.Handler = auth.RequireBearerToken(h.verify, nil)(readRequest(h.sessions))
+	var handler http.Handler = auth.RequireBearerToken(h.verify, nil)(readRequest(route))
 	if config.LoopbackOrigins {
 		handler = checkOrigin(handler)
 	}
 	h.http = handler
 	return h, nil
+}
+
+func (h *Handler) catalog(instructions string, schemas []tools.Schema) *mcp.StreamableHTTPHandler {
+	server := mcp.NewServer(&mcp.Implementation{Name: "nexterm", Title: "NexTerm", Version: h.config.Version}, &mcp.ServerOptions{
+		Instructions: instructions,
+	})
+	server.AddReceivingMiddleware(h.trackSession)
+	for _, schema := range schemas {
+		name := schema.Name
+		tool := &mcp.Tool{Name: name, Description: schema.Description, InputSchema: schema.Parameters}
+		if name == mcpserver.ListHostsTool {
+			tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
+		}
+		server.AddTool(tool, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return h.call(ctx, request, name)
+		})
+	}
+	h.servers = append(h.servers, server)
+	// The SDK refuses a non-loopback Host on a loopback connection against DNS rebinding. The desktop keeps that; the
+	// browser-mode server runs behind a reverse proxy on a loopback address and checks Host and Origin itself.
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+		SessionTimeout: sessionIdleTimeout, DisableLocalhostProtection: !h.config.LoopbackOrigins,
+	})
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.http.ServeHTTP(w, r) }
@@ -121,11 +146,14 @@ func (h *Handler) trackSession(next mcp.MethodHandler) mcp.MethodHandler {
 		session, _ := request.GetSession().(*mcp.ServerSession)
 		extra := request.GetExtra()
 		if session != nil && session.ID() != "" && extra != nil && extra.TokenInfo != nil {
-			owner, _ := extra.TokenInfo.Extra["owner"].(string)
+			caller, ok := tokenCaller(extra.TokenInfo)
+			if !ok {
+				return nil, auth.ErrInvalidToken
+			}
 			h.callsMu.Lock()
 			_, known := h.sessionTokens[session.ID()]
 			if !known {
-				h.sessionTokens[session.ID()] = sessionToken{tokenID: extra.TokenInfo.UserID, ownerID: owner}
+				h.sessionTokens[session.ID()] = sessionToken{tokenID: caller.TokenID, ownerID: caller.OwnerID}
 			}
 			h.callsMu.Unlock()
 			if !known {
@@ -165,7 +193,7 @@ func (h *Handler) CloseAll() {
 		h.config.Approvals.Stop()
 	}
 	h.cancelCalls(func(*runningCall) bool { return true })
-	closeSessions(h.mcp, func(string) bool { return true })
+	h.closeSessions(func(string) bool { return true })
 }
 
 func (h *Handler) closeSelected(selected func(sessionToken) bool) {
@@ -181,7 +209,7 @@ func (h *Handler) closeSelected(selected func(sessionToken) bool) {
 	}
 	h.callsMu.Unlock()
 	if len(closing) > 0 {
-		closeSessions(h.mcp, func(id string) bool { return closing[id] })
+		h.closeSessions(func(id string) bool { return closing[id] })
 	}
 }
 
@@ -197,11 +225,13 @@ func (h *Handler) cancelCalls(selected func(*runningCall) bool) {
 }
 
 // closeSessions closes the selected sessions, waiting a bounded time for calls that ignore their cancellation.
-func closeSessions(server *mcp.Server, selected func(string) bool) {
+func (h *Handler) closeSessions(selected func(string) bool) {
 	var wait sync.WaitGroup
-	for session := range server.Sessions() {
-		if selected(session.ID()) {
-			wait.Go(func() { _ = session.Close() })
+	for _, server := range h.servers {
+		for session := range server.Sessions() {
+			if selected(session.ID()) {
+				wait.Go(func() { _ = session.Close() })
+			}
 		}
 	}
 	done := make(chan struct{})
@@ -236,28 +266,31 @@ func (h *Handler) verify(ctx context.Context, secret string, _ *http.Request) (*
 		stops = time.Now().Add(time.Hour)
 	}
 	// UserID binds an MCP session to the token that opened it, so another token cannot take it over.
-	return &auth.TokenInfo{UserID: token.ID, Expiration: stops, Scopes: []string{string(token.Scope)}, Extra: map[string]any{"name": token.Name, "owner": token.OwnerID}}, nil
+	caller := mcpserver.Caller{TokenID: token.ID, OwnerID: token.OwnerID, TokenName: token.Name, Scope: token.Scope, Hosts: token.Hosts}
+	return &auth.TokenInfo{UserID: token.ID, Expiration: stops, Scopes: []string{string(token.Scope)}, Extra: map[string]any{"caller": caller}}, nil
+}
+
+func tokenCaller(info *auth.TokenInfo) (mcpserver.Caller, bool) {
+	if info == nil || info.UserID == "" {
+		return mcpserver.Caller{}, false
+	}
+	caller, ok := info.Extra["caller"].(mcpserver.Caller)
+	return caller, ok && caller.TokenID == info.UserID
 }
 
 func (h *Handler) call(ctx context.Context, request *mcp.CallToolRequest, name string) (*mcp.CallToolResult, error) {
-	caller := mcpserver.Caller{}
+	if request.Extra == nil {
+		return nil, auth.ErrInvalidToken
+	}
+	caller, ok := tokenCaller(request.Extra.TokenInfo)
+	if !ok {
+		return nil, auth.ErrInvalidToken
+	}
 	if request.Session != nil {
 		caller.SessionID = request.Session.ID()
 		if params := request.Session.InitializeParams(); params != nil && params.ClientInfo != nil {
 			caller.ClientName = params.ClientInfo.Name
 		}
-	}
-	if request.Extra != nil && request.Extra.TokenInfo != nil {
-		info := request.Extra.TokenInfo
-		caller.TokenID = info.UserID
-		caller.TokenName, _ = info.Extra["name"].(string)
-		caller.OwnerID, _ = info.Extra["owner"].(string)
-		if len(info.Scopes) > 0 {
-			caller.Scope = mcpserver.TokenScope(info.Scopes[0])
-		}
-	}
-	if caller.TokenID == "" {
-		return nil, auth.ErrInvalidToken
 	}
 	ctx, call, ok := h.startCall(ctx, caller)
 	if !ok {
@@ -364,7 +397,8 @@ func (s *Server) Apply(ctx context.Context, config mcpserver.ServerConfig) mcpse
 	}
 	mux := http.NewServeMux()
 	mux.Handle(mcpserver.Path, handler)
-	port := listener.Addr().(*net.TCPAddr).Port
+	bound := listener.Addr().(*net.TCPAddr)
+	address, port := bound.IP.String(), bound.Port
 	// No write timeout: a call can wait minutes for the user's confirmation and a stream stays open. The read timeout
 	// covers the request, which the handler reads in full before the response starts.
 	httpServer := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: requestReadTimeout, IdleTimeout: 2 * time.Minute}
@@ -376,11 +410,11 @@ func (s *Server) Apply(ctx context.Context, config mcpserver.ServerConfig) mcpse
 		}
 	}()
 	s.http, s.served, s.handler = httpServer, served, handler
-	host := config.Address
+	host := address
 	if host == mcpserver.AddressAll {
 		host = mcpserver.AddressLoopback
 	}
-	s.status = mcpserver.ServerStatus{Running: true, Address: config.Address, Port: port, URL: "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + mcpserver.Path}
+	s.status = mcpserver.ServerStatus{Running: true, Address: address, Port: port, URL: "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + mcpserver.Path}
 	return s.status
 }
 

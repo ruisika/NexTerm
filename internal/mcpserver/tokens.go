@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hello-CTF/NexTerm/internal/ids"
 	"github.com/Hello-CTF/NexTerm/internal/msg"
 )
 
@@ -55,33 +54,39 @@ const tokenPrefix = "nxm_"
 // the local user owns every token; a multi-user server sets it per account. Times are unix milliseconds, and a zero
 // ExpiresAt never expires.
 type Token struct {
-	ID            string     `json:"id"`
-	OwnerID       string     `json:"ownerId,omitempty"`
-	Name          string     `json:"name"`
-	Scope         TokenScope `json:"scope"`
-	Hash          string     `json:"hash"`
-	PreviousHash  string     `json:"previousHash,omitempty"`
-	PreviousUntil int64      `json:"previousUntil,omitempty"`
-	CreatedAt     int64      `json:"createdAt"`
-	RotatedAt     int64      `json:"rotatedAt,omitempty"`
-	ExpiresAt     int64      `json:"expiresAt,omitempty"`
-	LastUsedAt    int64      `json:"lastUsedAt,omitempty"`
+	ID            string      `json:"id"`
+	OwnerID       string      `json:"ownerId,omitempty"`
+	Name          string      `json:"name"`
+	Scope         TokenScope  `json:"scope"`
+	Hosts         *HostAccess `json:"hosts,omitempty"`
+	Hash          string      `json:"hash"`
+	PreviousHash  string      `json:"previousHash,omitempty"`
+	PreviousUntil int64       `json:"previousUntil,omitempty"`
+	CreatedAt     int64       `json:"createdAt"`
+	RotatedAt     int64       `json:"rotatedAt,omitempty"`
+	ExpiresAt     int64       `json:"expiresAt,omitempty"`
+	LastUsedAt    int64       `json:"lastUsedAt,omitempty"`
 }
 
 // TokenInfo is a token without its hashes, for display.
 type TokenInfo struct {
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Scope         TokenScope `json:"scope"`
-	CreatedAt     int64      `json:"createdAt"`
-	RotatedAt     int64      `json:"rotatedAt,omitempty"`
-	PreviousUntil int64      `json:"previousUntil,omitempty"`
-	ExpiresAt     int64      `json:"expiresAt,omitempty"`
-	LastUsedAt    int64      `json:"lastUsedAt,omitempty"`
+	ID            string      `json:"id"`
+	Name          string      `json:"name"`
+	Scope         TokenScope  `json:"scope"`
+	Hosts         *HostAccess `json:"hosts,omitempty"`
+	CreatedAt     int64       `json:"createdAt"`
+	RotatedAt     int64       `json:"rotatedAt,omitempty"`
+	PreviousUntil int64       `json:"previousUntil,omitempty"`
+	ExpiresAt     int64       `json:"expiresAt,omitempty"`
+	LastUsedAt    int64       `json:"lastUsedAt,omitempty"`
 }
 
 func (t Token) Info(now time.Time) TokenInfo {
-	info := TokenInfo{ID: t.ID, Name: t.Name, Scope: t.Scope, CreatedAt: t.CreatedAt, RotatedAt: t.RotatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt}
+	info := TokenInfo{ID: t.ID, Name: t.Name, Scope: t.Scope, Hosts: t.Hosts.clone(), CreatedAt: t.CreatedAt, RotatedAt: t.RotatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt}
+	if !t.validPolicy() {
+		// Leave damaged permissions visible and revocable without presenting them as unrestricted.
+		info.Hosts = &HostAccess{AssetIDs: []string{}}
+	}
 	if t.PreviousHash != "" && now.UnixMilli() < t.PreviousUntil {
 		info.PreviousUntil = t.PreviousUntil
 	}
@@ -111,6 +116,7 @@ type TokenStore interface {
 type TokenSpec struct {
 	Name      string
 	Scope     TokenScope
+	Hosts     *HostAccess `json:"hosts,omitempty"`
 	ExpiresAt int64
 }
 
@@ -131,6 +137,11 @@ func (spec TokenSpec) Normalize(now time.Time) (TokenSpec, error) {
 		return TokenSpec{}, msg.Errorf("Unknown token scope %q", string(spec.Scope))
 	}
 	spec.Scope = parsed
+	hosts, err := spec.Hosts.normalize(parsed)
+	if err != nil {
+		return TokenSpec{}, err
+	}
+	spec.Hosts = hosts
 	if spec.ExpiresAt < 0 || spec.ExpiresAt != 0 && spec.ExpiresAt <= now.UnixMilli() {
 		return TokenSpec{}, msg.New("The token expiry must be in the future")
 	}
@@ -175,14 +186,14 @@ func StopsAt(until int64) time.Time {
 
 // SecretHash returns the hash a presented secret is looked up by, or false when it cannot be a token secret.
 func SecretHash(secret string) (string, bool) {
-	if !strings.HasPrefix(secret, tokenPrefix) {
+	if !strings.HasPrefix(secret, tokenPrefix) && !strings.HasPrefix(secret, hostTokenPrefix) {
 		return "", false
 	}
 	return hashSecret(secret), true
 }
 
 // NewSecret returns a new secret and its hash.
-func NewSecret() (string, string, error) { return newSecret() }
+func NewSecret() (string, string, error) { return newSecret(nil) }
 
 // SettingStore is the slice of the local Setting table the tokens and the server configuration live in.
 type SettingStore interface {
@@ -278,7 +289,7 @@ func (s *Tokens) Create(ctx context.Context, ownerID string, spec TokenSpec) (st
 	if err != nil {
 		return "", TokenInfo{}, err
 	}
-	secret, hash, err := newSecret()
+	secret, hash, err := newSecret(spec.Hosts)
 	if err != nil {
 		return "", TokenInfo{}, err
 	}
@@ -293,7 +304,7 @@ func (s *Tokens) Create(ctx context.Context, ownerID string, spec TokenSpec) (st
 		}
 	}
 	now := s.now()
-	token := Token{ID: ids.New(), OwnerID: ownerID, Name: spec.Name, Scope: spec.Scope, Hash: hash, CreatedAt: now.UnixMilli(), ExpiresAt: spec.ExpiresAt}
+	token := Token{ID: newTokenID(spec.Hosts), OwnerID: ownerID, Name: spec.Name, Scope: spec.Scope, Hosts: spec.Hosts, Hash: hash, CreatedAt: now.UnixMilli(), ExpiresAt: spec.ExpiresAt}
 	if err := s.saveLocked(ctx, append(slices.Clone(s.tokens), token)); err != nil {
 		return "", TokenInfo{}, err
 	}
@@ -301,10 +312,6 @@ func (s *Tokens) Create(ctx context.Context, ownerID string, spec TokenSpec) (st
 }
 
 func (s *Tokens) Rotate(ctx context.Context, ownerID, id string, grace time.Duration) (string, TokenInfo, error) {
-	secret, hash, err := newSecret()
-	if err != nil {
-		return "", TokenInfo{}, err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(ctx); err != nil {
@@ -317,6 +324,13 @@ func (s *Tokens) Rotate(ctx context.Context, ownerID, id string, grace time.Dura
 	now := s.now()
 	tokens := slices.Clone(s.tokens)
 	token := tokens[index]
+	if !token.validPolicy() {
+		return "", TokenInfo{}, errInvalidHostPolicy
+	}
+	secret, hash, err := newSecret(token.Hosts)
+	if err != nil {
+		return "", TokenInfo{}, err
+	}
 	token.PreviousHash, token.PreviousUntil = token.Hash, now.Add(grace).UnixMilli()
 	token.Hash, token.RotatedAt = hash, now.UnixMilli()
 	tokens[index] = token
@@ -364,7 +378,7 @@ func (s *Tokens) Verify(ctx context.Context, secret string) (Token, time.Time, e
 	for index := range s.tokens {
 		token := &s.tokens[index]
 		until, matched := token.Match(presented, now)
-		if !matched {
+		if !matched || !token.acceptsSecret(secret) {
 			continue
 		}
 		token.LastUsedAt = nowMS
@@ -372,17 +386,23 @@ func (s *Tokens) Verify(ctx context.Context, secret string) (Token, time.Time, e
 			// A failed write only loses the last-used time; the request itself is valid.
 			_ = s.saveLocked(ctx, slices.Clone(s.tokens))
 		}
-		return *token, StopsAt(until), nil
+		found := *token
+		found.Hosts = token.Hosts.clone()
+		return found, StopsAt(until), nil
 	}
 	return Token{}, time.Time{}, ErrInvalidToken
 }
 
-func newSecret() (string, string, error) {
+func newSecret(hosts *HostAccess) (string, string, error) {
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
 		return "", "", err
 	}
-	secret := tokenPrefix + base64.RawURLEncoding.EncodeToString(random)
+	prefix := tokenPrefix
+	if hosts != nil {
+		prefix = hostTokenPrefix
+	}
+	secret := prefix + base64.RawURLEncoding.EncodeToString(random)
 	return secret, hashSecret(secret), nil
 }
 

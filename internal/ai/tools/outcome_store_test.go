@@ -17,7 +17,7 @@ import (
 // and across store reopen (the restart boundary).
 
 func TestWithStoreWiresDurableOutcomes(t *testing.T) {
-	deps := WithStore(Dependencies{}, nil, nil)
+	deps := WithStore(Dependencies{}, nil, nil, nil)
 	if deps.DurableOutcomes != nil {
 		t.Fatal("nil storage produced a durable ledger")
 	}
@@ -26,7 +26,7 @@ func TestWithStoreWiresDurableOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	deps = WithStore(Dependencies{}, database, nil)
+	deps = WithStore(Dependencies{}, database, nil, nil)
 	if deps.DurableOutcomes == nil {
 		t.Fatal("live storage did not wire the durable ledger")
 	}

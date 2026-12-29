@@ -292,6 +292,10 @@ func dialAssetStrict(ctx context.Context, services *ProductionServices, ownerID,
 	if err != nil {
 		return "", err
 	}
+	return dialResolvedAssetStrict(ctx, services, ownerID, row, reason)
+}
+
+func dialResolvedAssetStrict(ctx context.Context, services *ProductionServices, ownerID string, row store.ResolvedAsset, reason connectReason) (string, error) {
 	asset, err := connectableSessionAsset(ctx, services.Store, row, false, reason, ownerID)
 	if err != nil {
 		return "", err

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { flush, mount, waitForRendered, type MountedView } from "./reactTestUtils";
 
 const mocks = vi.hoisted(() => ({
+  desktop: false,
   ask: vi.fn(),
   askChoice: vi.fn(),
   promptText: vi.fn(),
@@ -34,6 +35,12 @@ const mocks = vi.hoisted(() => ({
   connectDevice: vi.fn(),
   knownHostAccept: vi.fn(),
   listenEvent: vi.fn(),
+}));
+
+vi.mock("../../ipc/env", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../ipc/env")>()),
+  get DESKTOP() { return mocks.desktop; },
+  get WEB() { return !mocks.desktop; },
 }));
 
 vi.mock("../../ui/dialogs", async (importOriginal) => {
@@ -218,6 +225,7 @@ function dispatchDrop(target: Element, options: DropOptions): Event {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.desktop = false;
   document.body.replaceChildren();
   window.localStorage.clear();
   resetCwdFollowForTest();
@@ -311,9 +319,9 @@ describe("FileTree drop destination", () => {
     );
   }
 
-  function dispatchDragOver(target: Element): void {
-    const event = new Event("dragover", { bubbles: true, cancelable: true });
-    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], dropEffect: "none" } });
+  function dispatchDrag(target: Element, type = "dragover", types = ["Files"]): void {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types, dropEffect: "none" } });
     act(() => {
       target.dispatchEvent(event);
     });
@@ -330,13 +338,101 @@ describe("FileTree drop destination", () => {
     return expect(mocks.upload).toHaveBeenCalledWith(SID, expect.any(String), remote, false, expect.any(String), expect.any(String));
   }
 
+  it("previews the destination on entry and clears it only after leaving the tree", async () => {
+    mounted = mountTree();
+    await waitForRendered(() => expect(rowByPath("~/a.txt")).toBeDefined());
+    const file = rowByPath("~/a.txt");
+    const folder = rowByPath("~/sub");
+    const status = () => mounted!.container.querySelector('[role="status"]')?.textContent;
+    dispatchDrag(file, "dragenter", ["text/plain"]);
+    expect(status()).toBeUndefined();
+
+    dispatchDrag(file, "dragenter");
+    expect(status()).toBe("Upload to ~");
+    expect(file.hasAttribute("data-drop-target")).toBe(false);
+    act(() => {
+      file.dispatchEvent(new MouseEvent("dragleave", { bubbles: true, relatedTarget: folder }));
+    });
+    expect(status()).toBe("Upload to ~");
+    dispatchDrag(folder);
+    expect(status()).toBe("Upload to ~/sub");
+    expect(folder.hasAttribute("data-drop-target")).toBe(true);
+    dispatchDrag(folder, "dragleave");
+    expect(status()).toBeUndefined();
+    expect(folder.hasAttribute("data-drop-target")).toBe(false);
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
+  it("keeps the preview dismissed when WebView2 retains the target class after cancellation", async () => {
+    mocks.desktop = true;
+    mounted = mountTree();
+    await waitForRendered(() => expect(rowByPath("~/sub")).toBeDefined());
+    const folder = rowByPath("~/sub");
+    await act(async () => folder.classList.add("file-drop-target-active"));
+    dispatchDrag(folder);
+    expect(mounted.container.textContent).toContain("Upload to ~/sub");
+    dispatchDrag(folder, "dragleave");
+    await flush();
+    expect(mounted.container.textContent).not.toContain("Upload to ");
+    expect(folder.hasAttribute("data-drop-target")).toBe(false);
+  });
+
+  it("restores the file list when the pointer returns without a dragleave", async () => {
+    mounted = mountTree();
+    await waitForRendered(() => expect(rowByPath("~/sub")).toBeDefined());
+    dispatchDrag(rowByPath("~/sub"));
+    expect(mounted.container.textContent).toContain("Upload to ~/sub");
+    await flush();
+    act(() => {
+      window.dispatchEvent(new MouseEvent("mousemove"));
+    });
+    expect(mounted.container.textContent).not.toContain("Upload to ");
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
+  it("follows Wails targets over nested files and blank space without DOM drag events", async () => {
+    mocks.desktop = true;
+    nestedListing();
+    mounted = mountTree();
+    await waitForRendered(() => expect(rowByPath("~/sub")).toBeDefined());
+    await expandSub();
+    const tree = mounted.container.querySelector('[role="tree"]')!;
+    const file = rowByPath("~/sub/inner.txt");
+    const folder = rowByPath("~/sub");
+    const target = file.closest("[data-file-drop-target]")!;
+    await act(async () => target.classList.add("file-drop-target-active"));
+    expect(mounted.container.textContent).toContain("Upload to ~/sub");
+    expect(folder.hasAttribute("data-drop-target")).toBe(true);
+    expect(file.hasAttribute("data-drop-target")).toBe(false);
+
+    await act(async () => {
+      target.classList.remove("file-drop-target-active");
+      tree.classList.add("file-drop-target-active");
+    });
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toBe("Upload to ~");
+    expect(folder.hasAttribute("data-drop-target")).toBe(false);
+    await act(async () => tree.classList.remove("file-drop-target-active"));
+    expect(mounted.container.textContent).not.toContain("Upload to ");
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
+  it("does not advertise the disk picker or its rows as upload targets", async () => {
+    mocks.desktop = true;
+    mocks.roots.mockResolvedValue({ pathStyle: "windows", roots: [{ path: "C:/", label: "C:" }], supported: true });
+    mounted = mountTree();
+    await waitForRendered(() => expect(rowByPath("C:/")).toBeDefined());
+    expect(rowByPath("C:/").closest("[data-file-drop-target]")).toBeNull();
+    dispatchDrag(rowByPath("C:/"));
+    expect(mounted.container.textContent).not.toContain("Upload to ");
+  });
+
   it("uploads a drop on a file row next to that file and names the destination", async () => {
     nestedListing();
     mounted = mountTree();
     await waitForRendered(() => expect(rowByPath("~/sub")).toBeDefined());
     await expandSub();
 
-    dispatchDragOver(rowByPath("~/sub/inner.txt"));
+    dispatchDrag(rowByPath("~/sub/inner.txt"));
     expect(rowByPath("~/sub").hasAttribute("data-drop-target")).toBe(true);
     expect(mounted.container.textContent).toContain("Upload to ~/sub");
 
@@ -344,6 +440,7 @@ describe("FileTree drop destination", () => {
     await waitForRendered(() => uploadedTo("~/sub/d.txt"));
     expect(toastTexts()).toContain("Upload to ~/sub");
     expect(rowByPath("~/sub").hasAttribute("data-drop-target")).toBe(false);
+    expect(mounted.container.textContent).not.toContain("Upload to ");
   });
 
   it("uploads a drop on the blank area into the shown folder even when a nested file is selected", async () => {
@@ -357,7 +454,7 @@ describe("FileTree drop destination", () => {
     expect(rowByPath("~/sub/inner.txt").getAttribute("aria-selected")).toBe("true");
 
     const tree = mounted.container.querySelector("[role='tree']")!;
-    dispatchDragOver(tree);
+    dispatchDrag(tree);
     expect(mounted.container.querySelector("[data-drop-target]")).toBeNull();
     dispatchDrop(tree, { files: [new File(["x"], "d.txt")] });
     await waitForRendered(() => uploadedTo("~/d.txt"));

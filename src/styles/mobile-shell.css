@@ -179,8 +179,25 @@
   }
 }
 
+/* Leave room for the workspace name and chevron beside the touch-size close button. */
+@media (pointer: coarse) and (max-width: 440px) {
+  .nx-app-header {
+    gap: 2px;
+  }
+
+  .nx-ws-switch .nx-ws-select {
+    gap: 3px;
+    padding: 0 1px 0 6px;
+  }
+
+  .nx-ws-switch .nx-ws-select > svg:first-child {
+    display: none;
+  }
+}
+
 @media (max-width: 400px) {
-  .nx-app-header .nx-header-crumb {
+  .nx-app-header .nx-header-crumb,
+  .nx-app-header .nx-ws-switch::after {
     display: none;
   }
 }

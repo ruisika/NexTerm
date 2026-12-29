@@ -13,6 +13,7 @@ import (
 
 	"github.com/Hello-CTF/NexTerm/internal/ai/guard"
 	"github.com/Hello-CTF/NexTerm/internal/ai/hitl"
+	"github.com/Hello-CTF/NexTerm/internal/ai/pirunner"
 	"github.com/Hello-CTF/NexTerm/internal/dbtest"
 	"github.com/Hello-CTF/NexTerm/internal/ipc"
 	"github.com/Hello-CTF/NexTerm/internal/outcome"
@@ -40,7 +41,7 @@ func TestPendingSendKeysBindingAfterSameIDRecreate(t *testing.T) {
 		schema.AssistantMessage("", []schema.ToolCall{{ID: "call-pending-episode", Type: "function", Function: schema.FunctionCall{Name: "send_keys", Arguments: arguments}}}),
 		schema.AssistantMessage("finished", nil),
 	}}
-	chatAgent, err := adk.NewChatModelAgent(context.Background(), &adk.ChatModelAgentConfig{
+	chatAgent, err := pirunner.New(context.Background(), &adk.ChatModelAgentConfig{
 		Name: "pending-episode", Description: "pending-episode", Instruction: "Use the tool", Model: chatModel, MaxIterations: 3,
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: available, ExecuteSequentially: true}},
 	})
@@ -460,7 +461,7 @@ func TestLegacyPendingSendKeysDoesNotAdoptReplacementEpisode(t *testing.T) {
 		schema.AssistantMessage("", []schema.ToolCall{{ID: "call-legacy-episode", Type: "function", Function: schema.FunctionCall{Name: "send_keys", Arguments: arguments}}}),
 		schema.AssistantMessage("finished", nil),
 	}}
-	chatAgent, err := adk.NewChatModelAgent(context.Background(), &adk.ChatModelAgentConfig{
+	chatAgent, err := pirunner.New(context.Background(), &adk.ChatModelAgentConfig{
 		Name: "legacy-episode", Description: "legacy-episode", Instruction: "Use the tool", Model: chatModel, MaxIterations: 3,
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: available, ExecuteSequentially: true}},
 	})
@@ -523,7 +524,7 @@ func TestLegacyPendingSendKeysDoesNotAdoptReplacementEpisode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restartedAgent, err := adk.NewChatModelAgent(context.Background(), &adk.ChatModelAgentConfig{
+	restartedAgent, err := pirunner.New(context.Background(), &adk.ChatModelAgentConfig{
 		Name: "legacy-episode", Description: "legacy-episode", Instruction: "Use the tool",
 		Model: &recoveryModel{steps: []*schema.Message{schema.AssistantMessage("finished", nil)}}, MaxIterations: 3,
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: restartedTools, ExecuteSequentially: true}},

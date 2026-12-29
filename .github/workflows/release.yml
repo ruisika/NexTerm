@@ -27,6 +27,7 @@ jobs:
       contents: read
     outputs:
       desktop-matrix: ${{ steps.desktop-matrix.outputs.value }}
+      desktop-only: ${{ steps.desktop-matrix.outputs.desktop-only }}
       raced: ${{ steps.nightly.outputs.raced }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,7 +96,9 @@ jobs:
           node-version: 26.15.1
       - name: Generate the desktop release matrix from the native matrix
         id: desktop-matrix
-        run: echo "value=$(node scripts/release-matrix.mjs)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "value=$(node scripts/release-matrix.mjs)" >> "$GITHUB_OUTPUT"
+          node --input-type=module -e 'import { desktopOnly } from "./.github/scripts/release-artifacts.mjs"; console.log("desktop-only=" + desktopOnly)' >> "$GITHUB_OUTPUT"
       - name: Look for a green nightly run of this commit
         id: nightly
         env:
@@ -276,6 +279,7 @@ jobs:
   server:
     name: Linux ${{ matrix.arch }} full package with optional restricted runtime
     needs: [ci, version]
+    if: needs.version.outputs.desktop-only == 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -364,7 +368,8 @@ jobs:
 
   agent:
     name: Device agent archives (linux/darwin tar.gz, windows zip)
-    needs: ci
+    needs: [ci, version]
+    if: needs.version.outputs.desktop-only == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -417,6 +422,7 @@ jobs:
   mobile:
     name: Android mobile package
     needs: [ci, version]
+    if: needs.version.outputs.desktop-only == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -463,12 +469,16 @@ jobs:
 
   publish:
     name: Verify complete release evidence and upload a draft
-    needs: [desktop, server, mobile, agent]
+    needs: [version, desktop, server, mobile, agent]
     permissions:
       contents: write
       id-token: write
       attestations: write
-    if: ${{ !failure() && !cancelled() && needs.desktop.result == 'success' && needs.server.result == 'success' && needs.mobile.result == 'success' && needs.agent.result == 'success' }}
+    if: >-
+      !failure() && !cancelled() && needs.desktop.result == 'success' &&
+      (needs.version.outputs.desktop-only == 'true' ||
+       (needs.version.outputs.desktop-only == 'false' && needs.server.result == 'success' &&
+        needs.mobile.result == 'success' && needs.agent.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -542,8 +552,8 @@ jobs:
 
   testflight:
     name: Upload the signed iOS build to TestFlight
-    needs: publish
-    if: ${{ !failure() && !cancelled() && vars.NEXTERM_IOS_SIGNING == 'true' && vars.NEXTERM_IOS_TESTFLIGHT_UPLOAD == 'true' }}
+    needs: [version, publish]
+    if: ${{ needs.version.outputs.desktop-only == 'false' && needs.publish.result == 'success' && vars.NEXTERM_IOS_SIGNING == 'true' && vars.NEXTERM_IOS_TESTFLIGHT_UPLOAD == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:

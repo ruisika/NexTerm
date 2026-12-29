@@ -17,16 +17,14 @@ import (
 	"github.com/Hello-CTF/NexTerm/internal/releasesig"
 )
 
-const DefaultReleasesAPI = "https://api.github.com/repos/Hello-CTF/NexTerm/releases"
-
-// DefaultReleasesMirror is the release index the Pages workflow publishes from the API, in the same format.
-const DefaultReleasesMirror = "https://nexterm.work/releases.json"
+const releaseRepository = "ruisika/NexTerm"
+const DefaultReleasesAPI = "https://api.github.com/repos/" + releaseRepository + "/releases"
 
 // DefaultAssetURLPrefix is where every asset of an official release is downloaded from.
-const DefaultAssetURLPrefix = "https://github.com/Hello-CTF/NexTerm/releases/download/"
+const DefaultAssetURLPrefix = defaultReleasePagePrefix + "download/"
 
 // defaultReleasePagePrefix is where the release page of an official release lives.
-const defaultReleasePagePrefix = "https://github.com/Hello-CTF/NexTerm/releases/"
+const defaultReleasePagePrefix = "https://github.com/" + releaseRepository + "/releases/"
 
 const releasesPageSize = 100
 
@@ -72,21 +70,22 @@ func trimTagPrefix(tag string) string {
 	return tag
 }
 
-// fetchReleases lists the releases from the GitHub API and, when that fails (rate limiting answers anonymous clients
-// with 403), from the release index the Pages workflow publishes. Both sources go through the same decoding and asset
-// address check, and every release still has to pass the signed checksum verification before it is installed.
+// fetchReleases lists the releases from the GitHub API and, when that fails, from an explicitly configured index.
+// Both sources go through the same decoding and asset address check. Installation still requires signed checksums.
 func (m *Manager) fetchReleases(ctx context.Context) ([]Release, error) {
+	if m.MirrorURL == "" {
+		return m.fetchReleasesAPI(ctx)
+	}
 	apiCtx, cancel := context.WithTimeout(ctx, releaseSourceTimeout)
 	releases, apiErr := m.fetchReleasesAPI(apiCtx)
 	cancel()
 	if apiErr == nil {
 		return releases, nil
 	}
-	mirror := m.releasesMirror()
-	if mirror == "" || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return nil, apiErr
 	}
-	releases, mirrorErr := m.fetchReleaseIndex(ctx, mirror)
+	releases, mirrorErr := m.fetchReleaseIndex(ctx, m.MirrorURL)
 	if mirrorErr != nil {
 		return nil, msg.Errorf("The releases could not be loaded from the GitHub API: %w; nor from the release index: %w", apiErr, mirrorErr)
 	}

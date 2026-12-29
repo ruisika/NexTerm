@@ -21,7 +21,7 @@ import (
 
 const (
 	deviceVersion = "9.9.9-test"
-	releaseBase   = "https://github.com/Hello-CTF/NexTerm/releases/download"
+	releaseBase   = "https://github.com/ruisika/NexTerm/releases/download"
 	serverURL     = "https://nexterm.example.com"
 	enrollCode    = "TEST-CODE-SECRET-123"
 )

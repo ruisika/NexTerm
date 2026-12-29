@@ -40,7 +40,10 @@ func FitMessageBudget(messages []*schema.Message, window uint64) ([]*schema.Mess
 			}
 			kept++
 			if kept > 4 && messages[i].Content != "[Earlier tool output omitted]" {
-				messages[i].Content = "[Earlier tool output omitted]"
+				// The event consumer may still be displaying or persisting the original.
+				trimmed := *messages[i]
+				trimmed.Content = "[Earlier tool output omitted]"
+				messages[i] = &trimmed
 				compacted = true
 				changed = true
 				break

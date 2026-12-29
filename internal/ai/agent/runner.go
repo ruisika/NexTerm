@@ -689,11 +689,11 @@ func (r *Runner) switchJobStream(ctx context.Context, current *job, factory Stre
 
 func (r *Runner) resumeWithAnswer(current *job, answer hitl.Answer, decision string) error {
 	current.pendingMu.Lock()
-	if current.ctx.Err() != nil || current.eino == nil || current.eino.runner == nil {
+	if current.ctx.Err() != nil || current.pi == nil || current.pi.runner == nil {
 		current.pendingMu.Unlock()
 		return ErrJobNotFound
 	}
-	resumer := current.eino.runner
+	resumer := current.pi.runner
 	_, iterator, err := r.hitl.Resume(current.ctx, resumer, answer)
 	if err != nil {
 		current.pendingMu.Unlock()

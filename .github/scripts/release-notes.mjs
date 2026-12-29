@@ -25,7 +25,14 @@ function previousReleaseTag(tagName) {
     env: { ...process.env, LC_ALL: "C" },
   });
   if (result.error) throw result.error;
-  return result.status === 0 ? result.stdout.trim() : "";
+  if (result.status === 0) return result.stdout.trim();
+  // The fork starts without upstream tags. Limit its first changelog to changes since the fork point.
+  if (process.env.GITHUB_REPOSITORY === "ruisika/NexTerm") {
+    const forkBase = "ee4c01464cd7c3e836a35ebaffc84bbe665eb461";
+    git("merge-base", "--is-ancestor", forkBase, tagName);
+    return forkBase;
+  }
+  return "";
 }
 
 const groups = [

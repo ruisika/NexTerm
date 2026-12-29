@@ -300,12 +300,13 @@ func (m *Manager) pauseState(state *runState) string {
 	state.userPaused = true
 	state.pauseReady = false
 	state.notifyLocked()
-	cancelFn := state.cancelFn
+	// Pi checks userPaused under the same lock. Arm cancellation before
+	// it can emit a checkpoint so ADK recognizes the pause as a cancel.
+	if state.cancelFn != nil {
+		m.cancelIterationLocked(state, false)
+	}
 	state.pendingMu.Unlock()
 	go m.pauseWatchdog(state)
-	if cancelFn != nil {
-		m.cancelIteration(cancelFn, state, false)
-	}
 	return PhasePausing
 }
 
@@ -330,7 +331,7 @@ func (m *Manager) pauseWatchdog(state *runState) {
 	}
 }
 
-func (m *Manager) cancelIteration(cancelFn adk.AgentCancelFunc, state *runState, immediate bool) {
+func (m *Manager) cancelIterationLocked(state *runState, immediate bool) {
 	options := []adk.AgentCancelOption{
 		adk.WithAgentCancelMode(adk.CancelAfterChatModel | adk.CancelAfterToolCalls),
 		adk.WithAgentCancelTimeout(m.deps.PauseEscalationTimeout),
@@ -338,16 +339,14 @@ func (m *Manager) cancelIteration(cancelFn adk.AgentCancelFunc, state *runState,
 	if immediate {
 		options = []adk.AgentCancelOption{adk.WithAgentCancelMode(adk.CancelImmediate)}
 	}
-	handle, _ := cancelFn(options...)
+	handle, _ := state.cancelFn(options...)
+	// A delayed completion can only signal its own iteration.
+	outcomeCh, iterCancel := state.cancelOutcome, state.iterCancel
 	go func() {
 		var outcome error
 		if handle != nil {
 			outcome = handle.Wait()
 		}
-		state.pendingMu.Lock()
-		outcomeCh := state.cancelOutcome
-		iterCancel := state.iterCancel
-		state.pendingMu.Unlock()
 		if outcomeCh != nil {
 			// The run only drains one outcome per pause; once the run ends
 			// nobody reads, so drop the outcome instead of blocking forever.
@@ -590,13 +589,13 @@ func (m *Manager) confirm(ctx context.Context, confirmation agent.Confirmation) 
 		return ErrNotFound
 	}
 	pending := state.pending
-	if pending == nil || pending.callID != confirmation.CallID || pending.nonce != confirmation.Nonce || state.eino == nil {
+	if pending == nil || pending.callID != confirmation.CallID || pending.nonce != confirmation.Nonce || state.pi == nil {
 		state.pendingMu.Unlock()
 		return agent.ErrConfirmationStale
 	}
 	start := !state.running
 	state.pending = nil
-	state.eino.resume = &adk.ResumeParams{Targets: map[string]any{confirmation.Nonce: confirmation.Decision}}
+	state.pi.resume = &adk.ResumeParams{Targets: map[string]any{confirmation.Nonce: confirmation.Decision}}
 	if start {
 		state.running = true
 		state.installIterationLocked()

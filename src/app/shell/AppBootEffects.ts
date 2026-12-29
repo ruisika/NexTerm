@@ -124,16 +124,23 @@ export function useAppBootEffects(queryClient: QueryClient): void {
       };
       void useUi.getState().resyncSessions({ silent: true }).then(finish, finish);
     };
-    const offAssetData = onAssetDataChanged(refresh);
+    // A move or a group edit can rebind an open login to a different credential.
+    const refreshLogins = () => {
+      if (!disposed) void queryClient.invalidateQueries({ queryKey: ["credentials"] });
+    };
+    const offAssetData = onAssetDataChanged(() => {
+      refreshLogins();
+      refresh();
+    });
     const subscriptions: (() => void)[] = [];
     // Only a sync that applied remote changes can alter asset-backed sessions; plain status and round events cannot.
     const onSyncStatus = (payload?: { applied?: boolean }) => {
       emitShellSyncStatus();
       if (payload?.applied === true) refresh();
     };
-    for (const topic of ["sync://status"]) {
+    for (const [topic, listener] of [["sync://status", onSyncStatus], ["inventory://changed", refreshLogins]] as const) {
       try {
-        void Promise.resolve(listenEvent<{ applied?: boolean } | undefined>(topic, onSyncStatus)).then((off) => {
+        void Promise.resolve(listenEvent<{ applied?: boolean } | undefined>(topic, listener)).then((off) => {
           if (typeof off !== "function") return;
           if (disposed) off();
           else subscriptions.push(off);
@@ -150,7 +157,7 @@ export function useAppBootEffects(queryClient: QueryClient): void {
       offAssetData();
       for (const off of subscriptions) off();
     };
-  }, []);
+  }, [queryClient]);
 
   // With auth=on, when login/register/init brings the gate to ready, account-level requests issued while mounted behind the gate
   // all hit 401; the wiring resets those query keys and clears account-scoped caches on switches. Toasts are not all cleared on ready:

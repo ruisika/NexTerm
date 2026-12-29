@@ -118,6 +118,9 @@ func (r *Runner) persistToolResultRows(ctx context.Context, current *job, messag
 	if result.ModelText != "" {
 		row["modelText"] = result.ModelText
 	}
+	if ids := result.VisibleAssetIDs(text); len(ids) > 0 {
+		row["assetIds"] = ids
+	}
 	if err := r.store.MsgInsert(ctx, current.args.ConversationID, historyTypeToolResult, row, nil, nil); err != nil {
 		return err
 	}
@@ -146,10 +149,11 @@ func historyMessages(rows []store.MessageRow, jobID string) []*schema.Message {
 // parsedHistoryRow is one stored row decoded for history rebuilding.
 type parsedHistoryRow struct {
 	historyRow
-	Interim     bool   `json:"interim"`
-	Partial     bool   `json:"partial"`
-	BeforeJobID string `json:"beforeJobId"`
-	Steered     bool   `json:"steered"`
+	Interim      bool   `json:"interim"`
+	Partial      bool   `json:"partial"`
+	KeptMessages int    `json:"keptMessages"`
+	BeforeJobID  string `json:"beforeJobId"`
+	Steered      bool   `json:"steered"`
 	// After names the tool results a steer followed when the model received it.
 	After []string `json:"after"`
 }
@@ -300,11 +304,20 @@ func rebuildHistory(rows []store.MessageRow, jobID string) []*schema.Message {
 				carrying = false
 			}
 		case historyTypeSummary:
-			// A summary replaces everything before it.
+			// Rebuild the tail against the same repaired model history that
+			// selected the Pi cut. Older and manual summaries have no tail.
 			if persisted.Summary == "" {
 				continue
 			}
+			var tail []*schema.Message
+			if kept := persisted.KeptMessages; kept > 0 {
+				repaired, _, _ := repairHistory(messages)
+				if kept < len(repaired) && repaired[len(repaired)-kept].Role != schema.Tool {
+					tail = repaired[len(repaired)-kept:]
+				}
+			}
 			messages = append(messages[:0], schema.UserMessage("[History Summary]\n"+persisted.Summary))
+			messages = append(messages, tail...)
 			carrying = false
 			groupCalls = map[string]struct{}{}
 			groupAnswered = map[string]struct{}{}

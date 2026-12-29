@@ -2,18 +2,23 @@
 
 <img src="website/public/brand/nexterm-mark-128.png" width="88" alt="NexTerm" />
 
-# NexTerm
+# NexTerm · 个人二次开发版
 
 **一个可自托管的工作台，管好每一台服务器。**
 
 [![Website](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-nexterm.work-516cd6)](https://nexterm.work/)
-[![Release](https://img.shields.io/github/v/release/Hello-CTF/NexTerm?color=516cd6)](https://github.com/Hello-CTF/NexTerm/releases/latest)
-[![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-516cd6)](https://apps.apple.com/app/id6824263774)
+[![Release](https://img.shields.io/github/v/release/ruisika/NexTerm?color=516cd6)](https://github.com/ruisika/NexTerm/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**中文** | [English](README_EN.md) · [官网与在线演示](https://nexterm.work/) · [下载](#安装) · [部署服务端](#部署服务端)
+**中文** | [English](README_EN.md) · [原项目官网与演示](https://nexterm.work/) · [下载本版](#安装)
 
 </div>
+
+## 为什么做这个版本
+
+我之前给 [NexTerm](https://github.com/Hello-CTF/NexTerm) 提过一些功能需求，其中有些功能后来在新版本里被移除了。我平时还用得上这些功能，所以决定自己动手，陆续把它们加回来，继续维护。
+
+初版基于上游提交 [`ee4c01464`](https://github.com/Hello-CTF/NexTerm/commit/ee4c01464cd7c3e836a35ebaffc84bbe665eb461)，暂未恢复这些功能。本版的更新和安装包均来自 [ruisika/NexTerm](https://github.com/ruisika/NexTerm/releases)，使用独立签名。
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="website/public/images/shell-light.jpg" />
@@ -27,7 +32,7 @@ NexTerm 把 SSH、远程桌面、文件、容器、数据库、Kubernetes 和 AI
 - **持久终端**：关闭 App 或断网后继续运行，回来接管并补回输出，也可以从另一台设备接管
 - **终端工具**：命令块、历史搜索与回放、命令广播、分屏与布局模板、关键词高亮、trzsz 文件传输
 - **分享与回放**：终端可生成限时的预览链接，默认只读，可授予控制；已同步的终端历史可分享为加密的回放链接，对方无需登录即可在浏览器观看
-- **AI 助手**：读取终端、文件、容器和集群排查问题，写操作经你确认；也可以通过 MCP 服务器把这些工具开放给 Claude Code 等客户端
+- **AI 助手**：读取终端、文件、容器和集群排查问题，写操作经你确认。可通过 [MCP 服务器](docs/features.md#mcp-服务器) 让 Codex、Claude Code 等客户端只查询指定的 SSH 主机，并按需开放单机命令执行
 - **语音输入**：在 AI 输入框和终端里点麦克风说话输入，用快捷键还可以写入 App 内的其他文本框；支持多种识别服务、热词和纠错
 - **日常运维**：远程文件编辑与预览、文件夹上传与下载、Docker、MySQL / PostgreSQL / Redis、端口转发、主机监控、服务与日志
 - **Kubernetes**：k9s 风格的集群标签页、多集群总览与跨集群搜索、Helm release 查看与卸载
@@ -40,16 +45,15 @@ NexTerm 把 SSH、远程桌面、文件、容器、数据库、Kubernetes 和 AI
 
 ## 安装
 
-| 平台 | 获取方式（桌面和 Android 安装包见 [Releases](https://github.com/Hello-CTF/NexTerm/releases/latest)） |
+本次仅发布六个桌面安装包，不提供移动端、服务端或设备代理安装包。
+
+| 平台 | [下载桌面安装包](https://github.com/ruisika/NexTerm/releases/latest) |
 | --- | --- |
-| iPhone / iPad | [App Store](https://apps.apple.com/app/id6824263774)；抢先体验新版本可加入 [TestFlight](https://testflight.apple.com/join/ds62pzPz) |
 | Windows (amd64 / arm64) | `nexterm-desktop_windows_<架构>_x.y.z.exe` |
 | macOS (Apple Silicon / Intel) | `nexterm-desktop_macos_<架构>_x.y.z.dmg` |
 | Linux 桌面 (amd64 / arm64) | `nexterm-desktop_linux_<架构>_x.y.z.deb` |
-| Android 8.0+ (arm64) | `nexterm-desktop_android_arm64_x.y.z.apk` |
-| Linux 服务端 | 见[部署服务端](#部署服务端) |
 
-桌面版自动检查更新，安装前验证 Minisign 签名，更新在重启应用时生效；通过 `.deb` 安装的 Linux 版本会提示下载新的软件包，不在应用内替换系统文件。Android 版同样会提示新版本，下载 APK 后自行安装。
+桌面版自动检查更新，安装前验证 Minisign 签名，更新在重启应用时生效；通过 `.deb` 安装的 Linux 版本会提示下载新的软件包，不在应用内替换系统文件。
 
 <details>
 <summary>安装提示</summary>
@@ -89,15 +93,7 @@ NexTerm 把 SSH、远程桌面、文件、容器、数据库、Kubernetes 和 AI
 
 ## 部署服务端
 
-在带 systemd、基于 glibc 的 Linux（amd64 / arm64）上执行：
-
-```bash
-curl -fsSL https://nexterm.work/install.sh | sudo bash
-```
-
-安装输出会打印一次超级管理员 `admin` 的初始密码。服务默认只监听 `127.0.0.1:8080`：执行 `ssh -L 8080:127.0.0.1:8080 用户@服务器` 后打开 `http://localhost:8080`，或在前面放一个 HTTPS 反向代理。再次运行同一条命令即可升级。
-
-升级、备份、反向代理、外部数据库、健康检查和日志见[服务端部署说明](deploy/systemd/README.md)（英文）。
+本次发布不含服务端或设备代理，无法通过一键脚本安装这两个组件。已有服务端的维护说明见[服务端部署说明](deploy/systemd/README.md)（英文）。
 
 ## 文档
 
@@ -113,7 +109,8 @@ curl -fsSL https://nexterm.work/install.sh | sudo bash
 ## 开发
 
 ```bash
-pnpm install && pnpm build && go build ./...
+task doctor
+pnpm install --frozen-lockfile && pnpm build && GOEXPERIMENT=simd go build ./...
 task check
 ```
 

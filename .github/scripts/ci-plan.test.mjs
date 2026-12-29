@@ -207,8 +207,9 @@ test("the complete run and a release require every suite and every native target
   const complete = planCI({ mode: "complete" });
   const release = planCI({ mode: "release", iosSigning: true });
   assert.deepEqual(complete.required, [...SUITES, "mobile-compile", "android-app"]);
-  assert.deepEqual(release.required, [...SUITES, "mobile", "ios-dist"]);
-  assert.ok(!planCI({ mode: "release" }).required.includes("ios-dist"));
+  assert.deepEqual(release.required, SUITES);
+  assert.deepEqual(planCI({ mode: "release", onlyDesktop: false, iosSigning: true }).required, [...SUITES, "mobile", "ios-dist"]);
+  assert.deepEqual(planCI({ mode: "release", onlyDesktop: false }).required, [...SUITES, "mobile"]);
   for (const { scope, matrix } of [complete, release]) {
     assert.equal(scope.race && scope.platformTests && scope.repro && scope.frontendRepro, true);
     assert.equal(matrix.include.length, 9);

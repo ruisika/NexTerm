@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { click, flush, mount, waitFor, type MountedView } from "./reactTestUtils";
+import { click, deferred, flush, mount, waitFor, waitForRendered, type MountedView } from "./reactTestUtils";
 
 const mocks = vi.hoisted(() => {
   (window as unknown as Record<string, unknown>).__NEXTERM_TRANSPORT__ = "desktop";
@@ -11,13 +11,17 @@ const mocks = vi.hoisted(() => {
     list: vi.fn(),
     search: vi.fn(),
     groupList: vi.fn(),
+    inheritancePreview: vi.fn(),
     groupUpdate: vi.fn(),
     groupDelete: vi.fn(),
     snippetList: vi.fn(),
     listCredentials: vi.fn(),
+    revealCredential: vi.fn(),
+    vaultStatus: vi.fn(),
     probe: vi.fn(),
     connectQuick: vi.fn(),
     ask: vi.fn(),
+    askChoice: vi.fn(),
     promptText: vi.fn(),
     writeText: vi.fn(),
     toast: vi.fn(),
@@ -26,7 +30,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("../../ui/dialogs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../ui/dialogs")>();
-  return { ...actual, ask: mocks.ask, promptText: mocks.promptText };
+  return { ...actual, ask: mocks.ask, askChoice: mocks.askChoice, promptText: mocks.promptText };
 });
 vi.mock("../../ipc/webFiles", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../ipc/webFiles")>();
@@ -47,12 +51,13 @@ vi.mock("../../ipc/commands", async (importOriginal) => {
       update: vi.fn(),
       delete: vi.fn(),
       groupList: mocks.groupList,
+      inheritancePreview: mocks.inheritancePreview,
       groupUpdate: mocks.groupUpdate,
       groupDelete: mocks.groupDelete,
       snippetList: mocks.snippetList,
       readKeyFile: vi.fn(),
     },
-    vaultApi: { listCredentials: mocks.listCredentials },
+    vaultApi: { listCredentials: mocks.listCredentials, status: mocks.vaultStatus, revealCredential: mocks.revealCredential },
     sessionApi: { probe: mocks.probe, connect: vi.fn(), connectQuick: mocks.connectQuick, list: vi.fn() },
     terminalApi: {},
     dbApi: {},
@@ -139,7 +144,7 @@ function clickMenuItem(container: ParentNode, label: string): void {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   document.body.replaceChildren();
   localStorage.clear();
   vi.stubGlobal("navigator", {
@@ -154,6 +159,7 @@ beforeEach(() => {
   mocks.search.mockResolvedValue([]);
   mocks.groupList.mockResolvedValue([]);
   mocks.listCredentials.mockResolvedValue([]);
+  mocks.vaultStatus.mockResolvedValue({ initialized: true, unlocked: true });
   mocks.snippetList.mockResolvedValue([]);
   mocks.writeText.mockResolvedValue(undefined);
   mocks.connectQuick.mockResolvedValue(QUICK_SESSION);
@@ -214,6 +220,113 @@ describe("copy SSH command", () => {
     await waitFor(() =>
       expect(mocks.toast).toHaveBeenCalledWith("error", expect.stringContaining("Cannot copy")),
     );
+  });
+});
+
+describe("copy SSH command with a saved password", () => {
+  const saved = { ...WEB, username: null, credId: "login" };
+  const credential = { kind: "password", value: "test $HOME 'secret'" };
+
+  async function copy(asset: Asset) {
+    mocks.list.mockResolvedValue([asset]);
+    mounted = mountWithClient(createElement(AssetTree));
+    await waitForRendered(() => expect(rowByText(mounted!.container, asset.name)).toBeTruthy());
+    openRowMenu(mounted.container, asset.name);
+    clickMenuItem(mounted.container, "Copy SSH command");
+    await flush();
+    expect(mocks.askChoice).not.toHaveBeenCalled();
+    expect(mocks.ask).not.toHaveBeenCalled();
+  }
+
+  it("copies the saved password and default username in one click without displaying the secret", async () => {
+    mocks.revealCredential.mockResolvedValueOnce(credential);
+    await copy(saved);
+    expect(mocks.promptText).not.toHaveBeenCalled();
+    expect(mocks.revealCredential).toHaveBeenCalledWith("login");
+    expect(mocks.writeText).toHaveBeenCalledWith("SSHPASS='test $HOME '\\''secret'\\''' sshpass -e ssh root@10.0.0.8");
+    expect(mocks.toast).toHaveBeenCalledWith("success", "Copied SSH command with password");
+    expect(JSON.stringify(mocks.toast.mock.calls)).not.toContain("secret");
+  });
+
+  it("uses the applied username and the password from the group selected by the backend", async () => {
+    mocks.groupList.mockResolvedValue([
+      { id: "parent", name: "Parent", parentId: null, defaultAuthKind: "keyboard-interactive", defaultCredId: "inherited" },
+      { id: "child", name: "Child", parentId: "parent", defaultUsername: "ops" },
+    ]);
+    mocks.inheritancePreview.mockResolvedValue({
+      fields: [
+        { field: "username", applied: true, groupId: "child", value: "ops" },
+        { field: "auth", applied: true, groupId: "parent", value: "Keyboard interactive · server" },
+        { field: "jump", applied: true, groupId: "parent", value: "Bastion" },
+      ],
+    });
+    mocks.revealCredential.mockResolvedValueOnce({ kind: "password", value: "demo" });
+    await copy({ ...EDGE, groupId: "child", username: null, authKind: null });
+    expect(mocks.toast).toHaveBeenCalledWith("info", expect.stringContaining("jump host and proxy"));
+    expect(mocks.revealCredential).toHaveBeenCalledWith("inherited");
+    expect(mocks.writeText).toHaveBeenCalledWith("SSHPASS='demo' sshpass -e ssh ops@edge.example.com -p 2222");
+  });
+
+  it("supports an inline password when no credential is bound", async () => {
+    await copy({ ...WEB, kind: "docker", options: { password: "  demo  " } });
+    expect(mocks.revealCredential).not.toHaveBeenCalled();
+    expect(mocks.writeText).toHaveBeenCalledWith("SSHPASS='  demo  ' sshpass -e ssh root@10.0.0.8");
+  });
+
+  it("does not guess root or choose a password when inheritance fails", async () => {
+    mocks.inheritancePreview.mockResolvedValueOnce({ fields: [], error: "Credential unavailable" });
+    await copy({ ...saved, groupId: "g1" });
+    expect(mocks.toast).toHaveBeenCalledWith("error", expect.stringContaining("Credential unavailable"));
+    expect(mocks.revealCredential).not.toHaveBeenCalled();
+    expect(mocks.writeText).not.toHaveBeenCalled();
+  });
+
+  it("never substitutes a plain command if a saved password cannot be read", async () => {
+    mocks.revealCredential.mockRejectedValueOnce({ code: "forbidden" });
+    await copy(saved);
+    expect(mocks.toast).toHaveBeenCalledWith("error", expect.stringContaining("Cannot copy"));
+    expect(mocks.writeText).not.toHaveBeenCalled();
+  });
+
+  it("stops when the user cancels the vault unlock", async () => {
+    mocks.vaultStatus.mockResolvedValueOnce({ initialized: true, unlocked: false });
+    mocks.promptText.mockResolvedValueOnce(null);
+    await copy(saved);
+    expect(mocks.promptText).toHaveBeenCalled();
+    expect(mocks.revealCredential).not.toHaveBeenCalled();
+    expect(mocks.writeText).not.toHaveBeenCalled();
+  });
+
+  it.each(["key", "agent"])("never requests credentials for %s authentication", async (authKind) => {
+    await copy({ ...saved, authKind });
+    expect(mocks.revealCredential).not.toHaveBeenCalled();
+    expect(mocks.writeText).toHaveBeenCalledWith("ssh root@10.0.0.8");
+  });
+
+  it("rejects an unrelated credential instead of falling back to an old inline password", async () => {
+    mocks.revealCredential.mockResolvedValueOnce({ kind: "private_key", value: "private material" });
+    await copy({ ...saved, options: { password: "old" } });
+    expect(mocks.writeText).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenCalledWith("error", expect.stringContaining("Credential unavailable"));
+  });
+
+  it("discards a late password if the signed-in account changed", async () => {
+    const pending = deferred<typeof credential>();
+    mocks.revealCredential.mockReturnValueOnce(pending.promise);
+    await copy(saved);
+    expect(mocks.revealCredential).toHaveBeenCalled();
+    useUi.setState((state) => ({ accountEpoch: state.accountEpoch + 1 }));
+    pending.resolve(credential);
+    await flush();
+    expect(mocks.writeText).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it("does not echo a rejected clipboard payload in the error", async () => {
+    mocks.revealCredential.mockResolvedValueOnce(credential);
+    mocks.writeText.mockRejectedValueOnce(new Error(credential.value));
+    await copy(saved);
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith("error", "Cannot copy: Failed to write to the clipboard"));
   });
 });
 

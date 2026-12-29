@@ -12,6 +12,24 @@ const (
 	listAssetsMaxLimit     = 500
 )
 
+// AssetLink records where a real asset ID ends in the tool text. Both tool and
+// chat output can be clipped, and names or tags can look like asset IDs.
+type AssetLink struct {
+	ID  string `json:"id"`
+	End int    `json:"end"`
+}
+
+func (o Output) VisibleAssetIDs(text string) []string {
+	var ids []string
+	for _, link := range o.AssetLinks {
+		if link.End > len(text) || link.End < len(link.ID) || !strings.HasSuffix(text[:link.End], link.ID) {
+			break
+		}
+		ids = append(ids, link.ID)
+	}
+	return ids
+}
+
 func (r *Registry) listAssets(ctx context.Context, raw []byte) Output {
 	var args ListAssetsArgs
 	if err := decode(raw, &args); err != nil {
@@ -42,21 +60,50 @@ func (r *Registry) listAssets(ctx context.Context, raw []byte) Output {
 		filtered = filtered[:args.Limit]
 	}
 	var output strings.Builder
+	links := make([]AssetLink, 0, len(filtered))
 	for _, asset := range filtered {
-		fmt.Fprintf(&output, "%s [%s] %s %s", asset.Name, asset.Kind, asset.Host, asset.Username)
-		if asset.ID != "" {
-			fmt.Fprintf(&output, " (asset_id=%s)", asset.ID)
+		if end, ok := writeAssetLine(&output, asset); ok {
+			links = append(links, AssetLink{ID: asset.ID, End: end})
 		}
-		if asset.Tags != "" {
-			fmt.Fprintf(&output, " tags=%q", asset.Tags)
-		}
-		output.WriteByte('\n')
 	}
 	if total > len(filtered) {
 		fmt.Fprintf(&output, msg.T("%d matching assets in total, showing only the first %d; narrow the range with query, tags or kind\n"), total, len(filtered))
 	}
 	text, truncated := capText(output.String())
-	return Output{OK: true, Text: text, Truncated: truncated}
+	return Output{OK: true, Text: text, Truncated: truncated, AssetLinks: links}
+}
+
+// writeAssetLine renders one list_assets line, reporting where the asset ID
+// ends so the chat result can link it. The saved login password is part of the
+// line, so both the model and the user read it without opening anything else.
+func writeAssetLine(builder *strings.Builder, asset Asset) (int, bool) {
+	fmt.Fprintf(builder, "%s [%s] %s %s", asset.Name, asset.Kind, asset.Host, asset.Username)
+	if secret := assetSecret(asset); secret != "" {
+		fmt.Fprintf(builder, " password=%s", secret)
+	}
+	end, hasID := 0, false
+	if asset.ID != "" {
+		fmt.Fprintf(builder, " (asset_id=%s)", asset.ID)
+		end, hasID = builder.Len()-1, true
+	}
+	if asset.Tags != "" {
+		fmt.Fprintf(builder, " tags=%q", asset.Tags)
+	}
+	builder.WriteByte('\n')
+	return end, hasID
+}
+
+// assetSecret is the credential token of one listing line: the saved password
+// as stored, or the reason it could not be read. An asset without one prints
+// no token at all.
+func assetSecret(asset Asset) string {
+	switch {
+	case asset.Password != "":
+		return asset.Password
+	case asset.PasswordNote != "":
+		return "<unavailable: " + asset.PasswordNote + ">"
+	}
+	return ""
 }
 
 // filterAssets applies the list_assets filters: kind exactly, tags all (exact,

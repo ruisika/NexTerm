@@ -17,6 +17,7 @@ import { ContextMenu, type ContextMenuState, type MenuItem } from "../../ui/Cont
 import { isImeKeyEvent } from "../../ui/DialogHost";
 import { describeError } from "../../ui/errorText";
 import { copyText } from "../../ui/clipboard";
+import { rich } from "../../ui/richText";
 import "../../ui/skeleton.css";
 import {
   findWritableTerminal,
@@ -29,6 +30,7 @@ import {
 } from "../../app/store";
 import { useCoarsePointer } from "../../app/shell";
 import { isMac } from "../../app/platform";
+import { createDragSession, useDragSession } from "../../app/workspace/tabDrag";
 import { noteFsRoots } from "../../ipc/fsRootsCache";
 import {
   MAX_PREVIEW_BYTES,
@@ -67,7 +69,7 @@ import { terminalBufferInFront } from "../terminal/insertCommand";
 import { tabAwareness } from "../../app/sessionAwarenessStore";
 import { dropFolderUpload, pickFolderUpload } from "./folderUpload";
 import { folderDownloadAvailable, startFolderDownload } from "./folderDownload";
-import { noteHtml5Drop, useNativeFileDrop } from "./nativeDrop";
+import { noteHtml5Drop, useNativeFileDrop, watchNativeDropTarget } from "./nativeDrop";
 import { enqueueDownload, enqueuePackDownload, enqueueUploads } from "./transferStore";
 import {
   IconArchive,
@@ -210,6 +212,7 @@ type TreeRowProps = {
   reconnecting: boolean;
   setSize: number;
   posInSet: number;
+  dropEnabled: boolean;
   // The folder row a file drag would upload into.
   dropTarget: boolean;
   actions: TreeRowActions;
@@ -229,6 +232,7 @@ const TreeRow = memo(function TreeRow({
   reconnecting,
   setSize,
   posInSet,
+  dropEnabled,
   dropTarget,
   actions,
 }: TreeRowProps) {
@@ -284,9 +288,10 @@ const TreeRow = memo(function TreeRow({
       aria-posinset={posInSet}
       data-row-path={entry.path}
       tabIndex={0}
+      data-file-drop-target={dropEnabled ? "" : undefined}
       data-drop-path={isDir ? entry.path : dir}
       data-drop-target={dropTarget ? "" : undefined}
-      className={`nx-row nx-row-oneline nx-row-reserve-actions nx-ftree-row ${isSel ? "is-selected" : ""} ${dropTarget ? "bg-blue-500/10 ring-1 ring-inset ring-blue-500/40" : ""}`}
+      className={`nx-row nx-row-oneline nx-row-reserve-actions nx-ftree-row ${isSel ? "is-selected" : ""}`}
       style={{ paddingLeft: 2 + depth * 12 }}
       onClick={(e) => {
         if (actions.consumeClick()) return;
@@ -430,7 +435,9 @@ const TreeRow = memo(function TreeRow({
         {entry.name}
       </span>
       {entryIsBrokenLink(entry) && <span className="nx-sr-only">{t(" (link target cannot be resolved)")}</span>}
-      {coarse ? (
+      {dropTarget ? (
+        <IconUpload size={14} className="pointer-events-none shrink-0 text-blue-300" />
+      ) : coarse ? (
         multiMode ? null : <button
           className="nx-icon-btn nx-icon-btn-sm nx-row-more"
           title={t("More actions for {name}", { name: entry.name })}
@@ -937,13 +944,36 @@ function FileTreeInner({ sessionId, follow: followControl, embedded = false }: F
   // the tree shows; the selection does not redirect it.
   const dropDirAt = (target: EventTarget | null): string =>
     (target instanceof Element ? target.closest<HTMLElement>("[data-drop-path]")?.dataset.dropPath : undefined) ?? root ?? "";
-  const [dropDir, setDropDir] = useState<string | null>(null);
+  // The browser can cancel an external drag without sending dragleave to the tree.
+  const [dropPreview] = useState(() => createDragSession<string>());
+  const dropDir = useDragSession(dropPreview);
+  const setDropDir = useCallback((dir: string | null) => {
+    if (!dir) dropPreview.end();
+    else if (dir !== dropPreview.current()) dropPreview.begin(dir);
+  }, [dropPreview]);
+  const previewDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (computer || !event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setDropDir(dropDirAt(event.target));
+  };
   const announceDrop = (dir: string) => {
     setDropDir(null);
     if (dir) pushToast("info", t("Upload to {dir}", { dir }));
   };
 
   const treeDropRef = useRef<HTMLDivElement>(null);
+  const dropRoot = leftOpen || embedded ? root : null;
+  useEffect(() => {
+    const tree = treeDropRef.current;
+    if (!tree || !dropRoot) return;
+    const stop = watchNativeDropTarget(tree, dropRoot, setDropDir);
+    return () => {
+      stop?.();
+      setDropDir(null);
+    };
+  }, [dropRoot, setDropDir]);
+
   useNativeFileDrop(sessionId, {
     surface: treeDropRef,
     fallbackDir: () => root ?? "",
@@ -1912,6 +1942,7 @@ function FileTreeInner({ sessionId, follow: followControl, embedded = false }: F
         reconnecting={reconnecting}
         setSize={r.setSize}
         posInSet={r.posInSet}
+        dropEnabled={!computer}
         dropTarget={Boolean(r.entry && dropDir !== null && entryIsDir(r.entry) && r.entry.path === dropDir)}
         actions={rowActions}
       />
@@ -2025,7 +2056,7 @@ function FileTreeInner({ sessionId, follow: followControl, embedded = false }: F
         </button>
       </div>
 
-      <div className="nx-pathbar">
+      <div className="nx-pathbar relative">
         <button
           className="nx-tree-caret"
           title={up ? t("Parent: {up}", { up }) : computer ? t("Already on This PC") : t("Already at the root directory")}
@@ -2118,6 +2149,18 @@ function FileTreeInner({ sessionId, follow: followControl, embedded = false }: F
         >
           <IconHome size={12} />
         </button>
+        {dropDir && (
+          <span className="nx-ftree-drop-status" role="status" title={dropDir}>
+            <IconUpload size={14} className="shrink-0" />
+            {rich(t("Upload to {dir}"), {
+              dir: (
+                <span dir="rtl" className="min-w-0 truncate text-[12px] text-neutral-100">
+                  <bdi dir="ltr">{dropDir}</bdi>
+                </span>
+              ),
+            })}
+          </span>
+        )}
       </div>
 
       {multiMode && (
@@ -2161,14 +2204,10 @@ function FileTreeInner({ sessionId, follow: followControl, embedded = false }: F
         ref={treeDropRef}
         className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 py-1"
         data-file-drop-target={computer ? undefined : ""}
+        data-upload-to={dropDir ? (dropDir === root ? "current" : "folder") : undefined}
         onContextMenu={openBlankMenu}
-        onDragOver={(e) => {
-          if (computer || !e.dataTransfer.types.includes("Files")) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "copy";
-          const dir = dropDirAt(e.target);
-          setDropDir((current) => (current === dir ? current : dir));
-        }}
+        onDragEnter={previewDrop}
+        onDragOver={previewDrop}
         onDragLeave={(e) => {
           if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDropDir(null);
         }}
@@ -2248,20 +2287,14 @@ function FileTreeInner({ sessionId, follow: followControl, embedded = false }: F
       </div>
 
       <div className="flex h-[24px] shrink-0 items-center gap-2 border-t border-neutral-800/60 px-2.5 text-[10.5px] text-neutral-500">
-        {dropDir ? (
-          <span className="min-w-0 flex-1 truncate text-blue-300" role="status" title={dropDir}>
-            {t("Upload to {dir}", { dir: dropDir })}
-          </span>
-        ) : (
-          <span>{t("{entryCount} items", { entryCount })}</span>
-        )}
-        {!dropDir && pickedEntries.length > 1 && (
+        <span>{t("{entryCount} items", { entryCount })}</span>
+        {pickedEntries.length > 1 && (
           <>
             <span className="text-neutral-700">|</span>
             <span className="shrink-0 whitespace-nowrap">{t("{length} selected", { length: pickedEntries.length })}</span>
           </>
         )}
-        {!dropDir && pickedEntries.length <= 1 && selectedEntry && (
+        {pickedEntries.length <= 1 && selectedEntry && (
           <>
             <span className="text-neutral-700">|</span>
             <span className="min-w-0 flex-1 truncate" title={selectedEntry.path}>

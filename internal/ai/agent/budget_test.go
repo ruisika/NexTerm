@@ -18,6 +18,9 @@ func TestFitMessageBudgetKeepsNewestFourToolResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if messages[1].Content != strings.Repeat("x", 1000) {
+		t.Fatal("compaction modified a tool result still used by the event stream")
+	}
 	if !compacted || fitted[1].Content != "[Earlier tool output omitted]" {
 		t.Fatalf("oldest tool result was not compacted: %+v", fitted)
 	}

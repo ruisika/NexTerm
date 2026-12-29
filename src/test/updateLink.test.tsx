@@ -20,7 +20,7 @@ vi.mock("../ipc/wails", async (importOriginal) => ({
 import { UpdateLink } from "../app/UpdateLink";
 import { useUi } from "../app/store";
 
-const URL = "https://github.com/Hello-CTF/NexTerm/releases/tag/v9.9.9";
+const URL = "https://github.com/ruisika/NexTerm/releases/tag/v9.9.9";
 let root: Root | null = null;
 let container: HTMLDivElement;
 

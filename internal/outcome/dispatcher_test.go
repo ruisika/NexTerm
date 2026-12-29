@@ -179,7 +179,7 @@ func newDispatcher(t *testing.T, auditor func(*store.Store) outcome.Auditor) *di
 		DockerAct:  func(context.Context, string, string, string) error { return nil },
 		Outcome:    ledger,
 	}
-	deps = tools.WithStore(deps, storage, d.database)
+	deps = tools.WithStore(deps, storage, d.database, nil)
 	d.registry = tools.NewRegistry(deps)
 	return d
 }

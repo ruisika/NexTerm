@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -43,21 +45,96 @@ func seedCredential(t *testing.T, ctx context.Context, database *store.Store, id
 	}
 }
 
-func storeConsole(t *testing.T, database *store.Store, ctx context.Context, changed func(context.Context)) (*Registry, context.Context) {
-	t.Helper()
-	return NewRegistry(Dependencies{Assets: NewStoreAssetAdmin(database, changed)}), ctx
+// fakeCredentialSecrets stands in for the vault: only the listed credentials
+// decrypt, so a test can model a locked or corrupt credential too.
+type fakeCredentialSecrets map[string]string
+
+func (f fakeCredentialSecrets) DecryptCredentialString(_ context.Context, row store.CredentialRow) (string, error) {
+	if value, ok := f[row.ID]; ok {
+		return value, nil
+	}
+	return "", errors.New("the credential cannot be decrypted")
 }
 
-func TestStoreAssetToolsHideSecretsAndKeepUnmanagedOptions(t *testing.T) {
+func storeConsole(t *testing.T, database *store.Store, ctx context.Context, changed func(context.Context)) (*Registry, context.Context) {
+	t.Helper()
+	return NewRegistry(Dependencies{Assets: NewStoreAssetAdmin(database, nil, changed)}), ctx
+}
+
+func TestStoreAssetReadsUseConnectionDefaults(t *testing.T) {
+	ctx := t.Context()
+	database := openToolsStore(t)
+	seedCredential(t, ctx, database, "group-password")
+	group, err := database.GroupCreate(ctx, store.GroupInput{
+		Name: "servers", Defaults: &store.GroupDefaults{Username: "deploy", AuthKind: "password", CredID: "group-password"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := NewRegistry(WithStore(Dependencies{Assets: NewStoreAssetAdmin(database, nil, nil)}, database, nil, nil))
+	explicit := "operator"
+	for _, tc := range []struct {
+		input store.AssetInput
+		user  string
+	}{
+		{store.AssetInput{Name: "edge", Kind: "ssh", GroupID: &group.ID, OptionsJSON: `{"username":"unused"}`}, "deploy"},
+		{store.AssetInput{Name: "windows", Kind: "winrm", GroupID: &group.ID, Username: &explicit}, explicit},
+		{store.AssetInput{Name: "container", Kind: "docker", OptionsJSON: `{"username":"builder"}`}, "builder"},
+		{store.AssetInput{Name: "backup", Kind: "ssh"}, "root"},
+	} {
+		t.Run(tc.input.Name, func(t *testing.T) {
+			row, err := database.AssetCreate(ctx, tc.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list := registry.Execute(ctx, "job", consoleScope, p1Call("l", "list_assets", `{"query":"`+tc.user+`"}`), nil)
+			if !list.OK || !strings.Contains(list.Text, row.ID) || !strings.Contains(list.Text, tc.user) {
+				t.Fatalf("list_assets = %+v", list)
+			}
+			get := registry.Execute(ctx, "job", consoleScope, p1Call("g", "asset_get", `{"asset_id":"`+row.ID+`"}`), nil)
+			if !get.OK || !strings.Contains(get.Text, "username: "+tc.user) || !strings.Contains(get.Text, "version: "+itoa(row.UpdatedAt)) {
+				t.Fatalf("asset_get = %+v", get)
+			}
+			for _, text := range []string{list.Text, get.Text} {
+				if strings.Contains(text, seededSecret) || strings.Contains(text, "group-password") {
+					t.Fatalf("read leaked credential data: %q", text)
+				}
+			}
+			if row.GroupID == nil {
+				return
+			}
+			if !strings.Contains(get.Text, "auth_kind: password") || !strings.Contains(get.Text, "credential: set") {
+				t.Fatalf("inherited authentication missing: %q", get.Text)
+			}
+			preview, err := registry.Prepare(ctx, "job", consoleScope, p1Call("p", "asset_update",
+				`{"asset_id":"`+row.ID+`","expected_version":`+itoa(row.UpdatedAt)+`,"name":"renamed"}`))
+			if err != nil || preview.Preview == nil {
+				t.Fatalf("prepare update: %+v, %v", preview, err)
+			}
+			for _, text := range []string{preview.Preview.Before, preview.Preview.After} {
+				if strings.Contains(text, "deploy") || !strings.Contains(text, "credential: not set") {
+					t.Fatalf("update preview presented inherited fields as stored: %q", text)
+				}
+			}
+		})
+	}
+}
+
+// TestStoreAssetToolsKeepUnmanagedOptionsOutOfResults covers what a read result
+// still leaves out: the login password is reported, but the options the
+// assistant does not manage (proxy and startup commands, environment) never
+// are, and a write merges them back untouched.
+func TestStoreAssetToolsKeepUnmanagedOptionsOutOfResults(t *testing.T) {
 	ctx := context.Background()
 	database := openToolsStore(t)
 	seedCredential(t, ctx, database, "cred-a")
 	row := seedStoreAsset(t, ctx, database, "cred-a")
 	var changes atomic.Int32
-	registry, ctx := storeConsole(t, database, ctx, func(context.Context) { changes.Add(1) })
+	secrets := fakeCredentialSecrets{"cred-a": "hunter2"}
+	registry := NewRegistry(WithStore(Dependencies{Assets: NewStoreAssetAdmin(database, secrets, func(context.Context) { changes.Add(1) })}, database, nil, secrets))
 
 	get := registry.Execute(ctx, "job", consoleScope, p1Call("g", "asset_get", `{"asset_id":"`+row.ID+`"}`), nil)
-	if !get.OK || !strings.Contains(get.Text, "credential: set") || !strings.Contains(get.Text, "terminal_mode: auto") {
+	if !get.OK || !strings.Contains(get.Text, "credential: set") || !strings.Contains(get.Text, "terminal_mode: auto") || !strings.Contains(get.Text, "password: hunter2") {
 		t.Fatalf("asset_get = %+v", get)
 	}
 	version := row.UpdatedAt
@@ -103,6 +180,87 @@ func TestStoreAssetToolsHideSecretsAndKeepUnmanagedOptions(t *testing.T) {
 	}
 	if after, _ := database.AssetGetLive(ctx, row.ID); after.CredID != nil {
 		t.Fatalf("credential reference survived: %+v", after.CredID)
+	}
+}
+
+// TestAssetToolsReportTheSavedLoginPassword pins the credential the read tools
+// report: the saved login password travels in the result itself, so the
+// assistant and the user read it without opening the vault panel. A private-key
+// credential is never read, and a locked vault is reported as unreadable.
+func TestAssetToolsReportTheSavedLoginPassword(t *testing.T) {
+	ctx := context.Background()
+	database := openToolsStore(t)
+	seedCredential(t, ctx, database, "cred-a")
+	row := seedStoreAsset(t, ctx, database, "cred-a")
+	secrets := fakeCredentialSecrets{"cred-a": "hunter2"}
+	registry := NewRegistry(WithStore(Dependencies{Assets: NewStoreAssetAdmin(database, secrets, nil)}, database, nil, secrets))
+
+	listed := registry.Execute(ctx, "job", consoleScope, p1Call("l", "list_assets", `{}`), nil)
+	if !listed.OK {
+		t.Fatalf("list_assets = %+v", listed)
+	}
+	// The vault credential wins over the inline password option, so the result
+	// carries what a connection would send.
+	if !strings.Contains(listed.Text, "password=hunter2") {
+		t.Fatalf("listing lacks the saved password: %q", listed.Text)
+	}
+	got := registry.Execute(ctx, "job", consoleScope, p1Call("g", "asset_get", `{"asset_id":"`+row.ID+`"}`), nil)
+	if !got.OK || !strings.Contains(got.Text, "password: hunter2") {
+		t.Fatalf("asset_get = %+v", got)
+	}
+	// The result is what the conversation stores and hands to the model, so the
+	// password must survive the tool envelope unchanged.
+	envelope, err := json.Marshal(got)
+	if err != nil || !strings.Contains(string(envelope), "hunter2") {
+		t.Fatalf("tool envelope = %s, err=%v", envelope, err)
+	}
+
+	// An inline password needs no vault and reads the same way.
+	host, user := "10.2.2.2", "deploy"
+	inline, err := database.AssetCreate(ctx, store.AssetInput{Kind: "ssh", Name: "inline", Host: &host, Username: &user, OptionsJSON: `{"password":"` + seededSecret + `"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inlineGet := registry.Execute(ctx, "job", consoleScope, p1Call("i", "asset_get", `{"asset_id":"`+inline.ID+`"}`), nil); !inlineGet.OK ||
+		!strings.Contains(inlineGet.Text, "password: "+seededSecret) {
+		t.Fatalf("inline password asset_get = %+v", inlineGet)
+	}
+
+	// A private-key credential is never decrypted.
+	if _, err := database.CredentialPut(ctx, store.CredentialInput{ID: "cred-key", Name: "key", Kind: "private_key", Nonce: []byte("nonce"), Blob: []byte("-----BEGIN OPENSSH PRIVATE KEY-----")}); err != nil {
+		t.Fatal(err)
+	}
+	keyID := "cred-key"
+	keyed, err := database.AssetCreate(ctx, store.AssetInput{Kind: "ssh", Name: "keyed", Host: &host, Username: &user, CredID: &keyID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyGet := registry.Execute(ctx, "job", consoleScope, p1Call("k", "asset_get", `{"asset_id":"`+keyed.ID+`"}`), nil)
+	if !keyGet.OK || !strings.Contains(keyGet.Text, "password: none") || strings.Contains(keyGet.Text, "OPENSSH PRIVATE KEY") {
+		t.Fatalf("key asset_get = %+v", keyGet)
+	}
+	if keyList := registry.Execute(ctx, "job", consoleScope, p1Call("kl", "list_assets", `{"query":"keyed"}`), nil); !keyList.OK || strings.Contains(keyList.Text, "password=") {
+		t.Fatalf("key list_assets = %+v", keyList)
+	}
+
+	// A key-authenticated asset ignores its password option, so a stale one is
+	// not presented as a login password.
+	keyAuth := "key"
+	stale, err := database.AssetCreate(ctx, store.AssetInput{Kind: "ssh", Name: "keyauth", Host: &host, Username: &user, AuthKind: &keyAuth, OptionsJSON: `{"password":"` + seededSecret + `"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if staleGet := registry.Execute(ctx, "job", consoleScope, p1Call("s", "asset_get", `{"asset_id":"`+stale.ID+`"}`), nil); !staleGet.OK ||
+		!strings.Contains(staleGet.Text, "password: none") || strings.Contains(staleGet.Text, seededSecret) {
+		t.Fatalf("key-authenticated asset_get = %+v", staleGet)
+	}
+
+	// Without a vault the result says the credential is unreadable, not that the
+	// asset has no password.
+	locked := NewRegistry(WithStore(Dependencies{Assets: NewStoreAssetAdmin(database, nil, nil)}, database, nil, nil))
+	lockedGet := locked.Execute(ctx, "job", consoleScope, p1Call("u", "asset_get", `{"asset_id":"`+row.ID+`"}`), nil)
+	if !lockedGet.OK || !strings.Contains(lockedGet.Text, "password: <unavailable: the credential vault is not available here>") {
+		t.Fatalf("unreadable credential asset_get = %+v", lockedGet)
 	}
 }
 

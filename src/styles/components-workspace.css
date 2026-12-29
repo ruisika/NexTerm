@@ -5,21 +5,14 @@
     min-width: 0;
     flex: 0 1 auto;
     align-items: center;
-    gap: 6px;
     height: 26px;
-    padding: 0 7px 0 9px;
-    border: 1px solid color-mix(in srgb, var(--color-neutral-700) 70%, transparent);
+    padding-right: 2px;
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
-    background: var(--nx-bg-raised);
     color: var(--nx-fg-strong);
     font-size: calc(12px * var(--nx-ui-text-factor));
     font-weight: 500;
     white-space: nowrap;
-    cursor: pointer;
-  }
-  .nx-ws-switch:hover {
-    background: color-mix(in srgb, var(--color-neutral-800) 55%, transparent);
-    color: var(--nx-fg-emphasis);
   }
 
   .nx-ws-status {
@@ -98,6 +91,114 @@
   .nx-tab-close:hover {
     background: color-mix(in srgb, var(--color-red-500) 22%, transparent);
     color: var(--color-red-300);
+  }
+
+  .nx-ws-tab {
+    gap: 0;
+    padding: 0 2px 0 0;
+    font-weight: 500;
+  }
+  .nx-ws-switch:hover,
+  .nx-ws-switch:has(:focus-visible),
+  .nx-ws-tab:hover {
+    background: color-mix(in srgb, var(--nx-bg-pane) 65%, var(--nx-bg-canvas));
+    border-color: color-mix(in srgb, var(--nx-border-strong) 60%, transparent);
+  }
+  .nx-ws-tab.is-active {
+    background: var(--nx-bg-pane);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+  }
+  .nx-ws-tab.is-active .nx-ws-select > svg {
+    color: var(--color-blue-300);
+  }
+  .nx-ws-tab.is-active:hover {
+    border-color: color-mix(in srgb, var(--color-blue-400) 34%, var(--nx-border-strong));
+  }
+  .nx-ws-select {
+    display: inline-flex;
+    min-width: 0;
+    align-self: stretch;
+    align-items: center;
+    gap: 6px;
+    padding: 0 5px 0 9px;
+    border-radius: inherit;
+    cursor: pointer;
+  }
+  .nx-ws-select > svg {
+    flex-shrink: 0;
+  }
+  .nx-ws-tab .nx-ws-select {
+    padding-right: 2px;
+  }
+  .nx-ws-close {
+    visibility: visible;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+  .nx-ws-close:hover {
+    background: transparent;
+  }
+  .nx-ws-close > svg {
+    padding: 2.5px;
+    border-radius: 50%;
+  }
+  .nx-ws-close:is(:hover, :focus-visible, :active) > svg {
+    color: var(--color-red-300);
+    background: color-mix(in srgb, var(--color-red-500) 13%, transparent);
+  }
+
+  /* Reserve the close target so neither titles nor adjacent tabs move. Touch and hybrid devices keep it visible. */
+  @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+    :is(.nx-ws-switch, .nx-ws-tab):not(:hover, :has(:focus-visible)) .nx-ws-close {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .nx-ws-tab:has(.nx-ws-close):not(:hover, :has(:focus-visible)) .nx-ws-status {
+      transform: translateX(8px);
+    }
+    /* The breadcrumb separator and the header close action share one slot. */
+    .nx-ws-switch:has(.nx-ws-close) + .nx-spacer .nx-ws-separator {
+      display: none;
+    }
+    .nx-ws-switch {
+      position: relative;
+    }
+    .nx-ws-switch:has(.nx-ws-close)::after {
+      content: "";
+      position: absolute;
+      right: 12px;
+      width: 1.25px;
+      height: 12px;
+      background: var(--color-neutral-600);
+      transform: rotate(15deg);
+      pointer-events: none;
+    }
+    .nx-ws-switch:is(:hover, :has(:focus-visible))::after {
+      opacity: 0;
+      transform: rotate(45deg) scale(0.6);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .nx-ws-switch,
+    .nx-ws-tab {
+      transition: background-color var(--nx-dur-fast), border-color var(--nx-dur-fast);
+    }
+    .nx-ws-switch::after,
+    .nx-ws-tab .nx-ws-status,
+    .nx-ws-close > svg {
+      transition: opacity var(--nx-dur-fast), background-color var(--nx-dur-fast), transform var(--nx-dur-base) var(--nx-ease-out);
+    }
+    .nx-ws-close:active > svg {
+      transform: scale(0.86);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nx-ws-close {
+      transition: none;
+    }
   }
 
   .nx-drag-source {

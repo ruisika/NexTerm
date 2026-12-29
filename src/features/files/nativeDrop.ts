@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { DESKTOP } from "../../ipc/env";
 import {
   EVENTS,
   listenEvent,
@@ -90,8 +91,28 @@ async function handleNativeDrop(
   }
 }
 
-// Both file panels can be mounted at once, so the event is handled only by the panel
-// whose data-file-drop-target surface actually sits under the drop point.
+// On macOS and Linux Wails can consume the drag before DOM dragover fires. It marks
+// the nearest data-file-drop-target, including file rows whose destination is their parent.
+export function watchNativeDropTarget(tree: HTMLElement, root: string, preview: (dir: string | null) => void) {
+  if (!DESKTOP) return;
+  let active: HTMLElement | null = null;
+  const observer = new MutationObserver((records) => {
+    const previous = active;
+    for (const { type, target } of records) {
+      if (type !== "attributes" || !(target instanceof HTMLElement)) continue;
+      if (target.classList.contains("file-drop-target-active")) active = target;
+      else if (target === active) active = null;
+    }
+    // A virtualized row can disappear before Wails removes its active class.
+    if (active && !tree.contains(active)) active = null;
+    // WebView2 can keep the class after dragleave. A repaint must not revive a cancelled preview.
+    if (active !== previous) preview(active ? active.dataset.dropPath ?? root : null);
+  });
+  observer.observe(tree, { subtree: true, childList: true, attributeFilter: ["class"] });
+  return () => observer.disconnect();
+}
+
+// Both file panels can be mounted at once. Only the enabled tree containing the drop point handles it.
 export function useNativeFileDrop(sessionId: string, surface: NativeDropSurface): void {
   const surfaceRef = useRef(surface);
   surfaceRef.current = surface;
@@ -104,9 +125,9 @@ export function useNativeFileDrop(sessionId: string, surface: NativeDropSurface)
       if (html5DropIsRecent()) return;
       const current = surfaceRef.current;
       const el = current.surface.current;
-      if (!el) return;
+      if (!el?.hasAttribute("data-file-drop-target")) return;
       const point = document.elementFromPoint?.(event.x, event.y) ?? null;
-      if (point?.closest("[data-file-drop-target]") !== el) return;
+      if (!el.contains(point)) return;
       const row = point?.closest<HTMLElement>("[data-drop-path]");
       const dir = row?.dataset.dropPath ?? current.fallbackDir();
       current.onDrop?.(dir);

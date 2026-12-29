@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { vaultApi, type Credential, type CredentialSource, type RevealedCredential } from "../../ipc/commands";
+import { vaultApi, type Credential, type CredentialAccount, type CredentialSource } from "../../ipc/commands";
 import { ask } from "../../ui/dialogs";
 import { connectAsset, openCredentialsSidebar, useUi } from "../../app/store";
 import { describeError } from "../../ui/errorText";
@@ -9,7 +9,9 @@ import { NewCredentialModal } from "./NewCredentialModal";
 import { GenerateKeyModal } from "./GenerateKeyModal";
 import { GeneratorToggle, PasswordGenerator } from "./PasswordGenerator";
 import { kindMeta, formatTime } from "./meta";
+import { accountAddress } from "./credentialAccounts";
 import { resolveCredentialCopy, type CredentialCopyField } from "./credentialCopy";
+import { useCredentialReveal } from "./useCredentialReveal";
 import { useRefreshCredentials, useVaultUnlock } from "./useVaultUnlock";
 import { useVaultInitGate } from "./useVaultInitGate";
 import {
@@ -28,9 +30,7 @@ import { t } from "../../i18n";
 import { joinNames } from "../../ui/listText";
 import { rich } from "../../ui/richText";
 
-const REVEAL_SECONDS = 15;
-
-export function CredentialsPanel({ credId }: { credId?: string }) {
+export function CredentialsPanel({ credId, accountId, visible = true }: { credId?: string; accountId?: string; visible?: boolean }) {
   const refresh = useRefreshCredentials();
   const unlock = useVaultUnlock();
   const { ensureVaultInit, vaultInitGate } = useVaultInitGate();
@@ -53,6 +53,9 @@ export function CredentialsPanel({ credId }: { credId?: string }) {
     !!st?.initialized && !st.unlocked && st?.mode === "master" && !!st?.passwordless;
   const list = credentials.data ?? [];
   const selected = list.find((c) => c.id === credId) ?? null;
+  const account = st?.unlocked && selected?.kind === "password"
+    ? selected.accounts?.find((item) => item.id === accountId)
+    : undefined;
 
   const qc = useQueryClient();
   // A passwordless vault has no lock concept: unlock silently right away, no lock banner.
@@ -121,7 +124,7 @@ export function CredentialsPanel({ credId }: { credId?: string }) {
         <div className="nx-empty" role="status">
           {t("Loading credentials…")}
         </div>
-      ) : credentials.isError && !credentials.data ? (
+      ) : credentials.isError && (!credentials.data || accountId) ? (
         <div className="nx-empty">
           <div className="nx-empty-icon">
             <IconXCircle size={18} />
@@ -137,10 +140,22 @@ export function CredentialsPanel({ credId }: { credId?: string }) {
             {t("Retry")}
           </button>
         </div>
+      ) : accountId && (locked || credentials.isFetching || !account) ? (
+        <div className="nx-empty" role="status">
+          {locked ? t("Credential vault locked") : credentials.isFetching || status.isLoading ? t("Loading…") : (
+            <>
+              {t("The content was changed by another operation; refresh and try again")}
+              <button className="nx-btn nx-btn-sm" onClick={refresh}>{t("Refresh")}</button>
+              <button className="nx-btn nx-btn-sm" onClick={openCredentialsSidebar}>{t("Open credential list")}</button>
+            </>
+          )}
+        </div>
       ) : selected ? (
         <CredentialDetail
           key={selected.id}
           cred={selected}
+          account={account}
+          visible={visible}
           locked={locked}
           onChanged={refresh}
           onDeleted={refresh}
@@ -176,11 +191,15 @@ export function CredentialsPanel({ credId }: { credId?: string }) {
 
 function CredentialDetail({
   cred,
+  account,
+  visible,
   locked,
   onChanged,
   onDeleted,
 }: {
   cred: Credential;
+  account?: CredentialAccount;
+  visible: boolean;
   locked: boolean;
   onChanged: () => void;
   onDeleted: (id: string) => void;
@@ -189,66 +208,13 @@ function CredentialDetail({
   const meta = kindMeta(cred.kind);
   const isKey = cred.kind === "private_key";
   const isRef = isKey && cred.source === "file";
+  const { revealed, revealing, reveal, left, maskNow } = useCredentialReveal(cred, account, locked, visible);
 
   const [name, setName] = useState(cred.name);
   const [newSecret, setNewSecret] = useState("");
   const [newPassphrase, setNewPassphrase] = useState("");
   const [generatorOpen, setGeneratorOpen] = useState(false);
-  const [revealed, setRevealed] = useState<RevealedCredential | null>(null);
-  const [left, setLeft] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [revealing, setRevealing] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  const revealingRef = useRef(false);
-  const mountedRef = useRef(true);
-
-  const clearRevealTimer = () => {
-    if (timerRef.current !== null) window.clearInterval(timerRef.current);
-    timerRef.current = null;
-  };
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      clearRevealTimer();
-    };
-  }, []);
-
-  const maskNow = () => {
-    clearRevealTimer();
-    setRevealed(null);
-    setLeft(0);
-  };
-
-  const reveal = async () => {
-    if (revealed !== null) {
-      maskNow();
-      return;
-    }
-    // A reveal may wait on an unlock prompt; a second click must not start a second countdown.
-    if (revealingRef.current) return;
-    revealingRef.current = true;
-    setRevealing(true);
-    try {
-      const res = await vaultApi.revealCredential(cred.id);
-      if (!mountedRef.current) return;
-      clearRevealTimer();
-      const deadline = Date.now() + REVEAL_SECONDS * 1000;
-      setRevealed(res);
-      setLeft(REVEAL_SECONDS);
-      timerRef.current = window.setInterval(() => {
-        const remaining = Math.ceil((deadline - Date.now()) / 1000);
-        if (remaining <= 0) maskNow();
-        else setLeft(remaining);
-      }, 1000);
-    } catch (e) {
-      if (mountedRef.current) pushToast("error", describeError(e));
-    } finally {
-      revealingRef.current = false;
-      if (mountedRef.current) setRevealing(false);
-    }
-  };
 
   const copy = async (field: CredentialCopyField, label: string) => {
     try {
@@ -336,6 +302,72 @@ function CredentialDetail({
     }
   };
 
+  const valueDisplay = (
+    <>
+      <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
+        {isRef ? (
+          <code className="min-w-0 flex-1 max-sm:basis-full break-all rounded-md border border-neutral-800/70 bg-neutral-900/60 px-2.5 py-1.5 font-mono text-[12px] text-neutral-300">
+            {cred.refPath || t("(path is empty)")}
+          </code>
+        ) : revealed === null ? (
+          <code className="min-w-0 flex-1 max-sm:basis-full truncate rounded-md border border-neutral-800/70 bg-neutral-900/60 px-2.5 py-1.5 font-mono text-[12.5px] tracking-[0.2em] text-neutral-500">
+            ••••••••••
+          </code>
+        ) : (
+          <pre className="nx-mono max-h-[180px] min-w-0 flex-1 max-sm:basis-full overflow-auto whitespace-pre-wrap break-all rounded-md border border-purple-500/25 bg-neutral-900/60 px-2.5 py-1.5 text-[11.5px] leading-[1.5] text-neutral-300">
+            {revealed.value}
+          </pre>
+        )}
+        {!isRef && (
+          <button className="nx-btn nx-btn-sm shrink-0" disabled={revealing} onClick={() => void reveal()}>
+            {revealed !== null ? <IconEyeOff size={12} /> : <IconEye size={12} />}
+            {revealed !== null ? t("Hide") : t("Show")}
+          </button>
+        )}
+        {!account && (
+          <button
+            className="nx-btn nx-btn-sm shrink-0"
+            onClick={() => void copy("value", t("Copied"))}
+          >
+            <IconCopy size={12} />
+            {t("Copy")}
+          </button>
+        )}
+      </div>
+      {revealed !== null && !isRef && (
+        <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[var(--nx-fg-warning)]">
+          <IconEye size={11} />
+          {t("Hides automatically in {left} s", { left })}
+        </div>
+      )}
+    </>
+  );
+
+  if (account) {
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-[640px] px-3 py-4 sm:px-6 sm:py-6">
+          <div className="mb-4 flex items-center gap-2">
+            <span className="nx-badge">{account.kind.toUpperCase()}</span>
+            <h2 className="min-w-0 break-all text-[15px] font-semibold text-neutral-100">{account.name}</h2>
+          </div>
+          <Section title={t("Asset logins")}>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[12.5px]">
+              <dt className="text-neutral-400">{t("Address")}</dt>
+              <dd className="select-text break-all font-mono">{accountAddress(account) || t("Not set")}</dd>
+              <dt className="text-neutral-400">{t("Username")}</dt>
+              <dd className="select-text break-all font-mono">{account.username || t("Not set")}</dd>
+              <dt className="text-neutral-400">{t("Credential name")}</dt>
+              <dd className="break-all">{cred.name}</dd>
+            </dl>
+          </Section>
+          <Section title={t("Password")}>{valueDisplay}</Section>
+          <button className="nx-btn nx-btn-sm" onClick={openCredentialsSidebar}>{t("Open credential list")}</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[640px] px-3 py-4 sm:px-6 sm:py-6">
@@ -386,40 +418,7 @@ function CredentialDetail({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
-                {isRef ? (
-                  <code className="min-w-0 flex-1 max-sm:basis-full break-all rounded-md border border-neutral-800/70 bg-neutral-900/60 px-2.5 py-1.5 font-mono text-[12px] text-neutral-300">
-                    {cred.refPath || t("(path is empty)")}
-                  </code>
-                ) : revealed === null ? (
-                  <code className="min-w-0 flex-1 max-sm:basis-full truncate rounded-md border border-neutral-800/70 bg-neutral-900/60 px-2.5 py-1.5 font-mono text-[12.5px] tracking-[0.2em] text-neutral-500">
-                    ••••••••••
-                  </code>
-                ) : (
-                  <pre className="nx-mono max-h-[180px] min-w-0 flex-1 max-sm:basis-full overflow-auto whitespace-pre-wrap break-all rounded-md border border-purple-500/25 bg-neutral-900/60 px-2.5 py-1.5 text-[11.5px] leading-[1.5] text-neutral-300">
-                    {revealed.value}
-                  </pre>
-                )}
-                {!isRef && (
-                  <button className="nx-btn nx-btn-sm shrink-0" disabled={revealing} onClick={() => void reveal()}>
-                    {revealed !== null ? <IconEyeOff size={12} /> : <IconEye size={12} />}
-                    {revealed !== null ? t("Hide") : t("Show")}
-                  </button>
-                )}
-                <button
-                  className="nx-btn nx-btn-sm shrink-0"
-                  onClick={() => void copy("value", t("Copied"))}
-                >
-                  <IconCopy size={12} />
-                  {t("Copy")}
-                </button>
-              </div>
-              {revealed !== null && !isRef && (
-                <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[var(--nx-fg-warning)]">
-                  <IconEye size={11} />
-                  {t("Hides automatically in {left} s", { left })}
-                </div>
-              )}
+              {valueDisplay}
 
               <div className="mt-3 border-t border-neutral-800/60 pt-3">
                 {isRef ? (

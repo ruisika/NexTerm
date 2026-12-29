@@ -294,7 +294,7 @@ export function GroupDefaultsFields({
 
 const FIELD_LABEL: Record<string, string> = { auth: t("Authentication method"), jump: t("Jump host") };
 
-function previewRequest(asset: Asset, groupId: string | null): AssetInheritanceRequest {
+export function previewRequest(asset: Asset, groupId: string | null): AssetInheritanceRequest {
   const options = asset.options ?? {};
   const text = (key: string) => (typeof options[key] === "string" ? (options[key] as string) : "");
   const remote = asset.kind === "rdp" || asset.kind === "vnc";

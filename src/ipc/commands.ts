@@ -1779,6 +1779,7 @@ export interface CredentialUsedBy {
 }
 
 export type CredentialSource = "inline" | "file";
+export type CredentialAccount = import("./generated/types").CredentialAccountDTO;
 
 export interface Credential {
   id: string;
@@ -1787,6 +1788,7 @@ export interface Credential {
   createdAt: number;
   updatedAt: number;
   usedBy: CredentialUsedBy[];
+  accounts?: CredentialAccount[];
   source: CredentialSource | null;
   refPath: string | null;
   hasPassphrase: boolean;

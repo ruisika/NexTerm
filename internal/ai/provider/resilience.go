@@ -346,3 +346,26 @@ func replayAllowed(err error, state *attemptState) bool {
 		return false
 	}
 }
+
+// IsContextOverflow identifies a rejected input, not a completion stopped
+// by its output budget, a rate limit, or an arbitrary bad request.
+func IsContextOverflow(err error) bool {
+	if err == nil {
+		return false
+	}
+	status, detail := ErrorDetail(err)
+	if status != http.StatusBadRequest && status != http.StatusRequestEntityTooLarge && status != http.StatusUnprocessableEntity {
+		return false
+	}
+	var componentErr *einoopenai.APIError
+	var sdkErr *sdkopenai.APIError
+	if (errors.As(err, &componentErr) && componentErr.Code == "context_length_exceeded") ||
+		(errors.As(err, &sdkErr) && sdkErr.Code == "context_length_exceeded") {
+		return true
+	}
+	detail = strings.ToLower(detail)
+	return strings.Contains(detail, "context_length_exceeded") ||
+		strings.Contains(detail, "maximum context length") ||
+		strings.Contains(detail, "prompt is too long") ||
+		strings.Contains(detail, "exceeds the context window")
+}

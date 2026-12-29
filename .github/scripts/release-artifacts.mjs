@@ -2,6 +2,9 @@ import fs from "node:fs";
 
 const nativeMatrix = JSON.parse(fs.readFileSync(new URL("../native-matrix.json", import.meta.url), "utf8"));
 
+// Packaging, CI, evidence validation and uploads must agree on the fork's release scope.
+export const desktopOnly = true;
+
 export function desktopNativeMatrix() {
   const seen = new Set();
   const entries = [];
@@ -34,8 +37,9 @@ function desktopArtifact({ os, arch }, version) {
   throw new Error(`unsupported native desktop OS: ${os}`);
 }
 
-export function releaseArtifacts(version) {
+export function releaseArtifacts(version, onlyDesktop = desktopOnly) {
   const artifacts = desktopNativeMatrix().map((entry) => desktopArtifact(entry, version));
+  if (onlyDesktop) return new Map(artifacts);
   artifacts.push(
     [releaseAssetName("desktop", "android", "arm64", version, "apk"), "mobile-android"],
   );

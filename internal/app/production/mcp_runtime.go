@@ -70,9 +70,10 @@ type mcpRuntime struct {
 	// privacy returns the owner's AI data masking for the conversation in ctx, nil while it is off.
 	privacy func(ctx context.Context) (*privacy.Exchange, error)
 
-	mu       sync.Mutex
-	memories map[string]*guard.Memory
-	maskings map[string]*mcpMasking
+	mu        sync.Mutex
+	memories  map[string]*guard.Memory
+	maskings  map[string]*mcpMasking
+	hostCalls map[string]int
 }
 
 // newMCPRuntime returns nil where the server is not offered: mobile builds, builds that inject no endpoint and builds
@@ -85,6 +86,9 @@ func newMCPRuntime(services *ProductionServices) *mcpRuntime {
 		return nil
 	}
 	runtime := &mcpRuntime{services: services, registry: services.aiTools, guard: services.Guard, settings: services.Store, memories: map[string]*guard.Memory{}, maskings: map[string]*mcpMasking{}}
+	if services.Sessions != nil {
+		services.Sessions.AddSessionInUseProbe(runtime.hostSessionInUse)
+	}
 	validator := productionScopeValidator(services)
 	runtime.validateScope = validator.ValidateScope
 	runtime.requestAsset = func(ctx context.Context, scope tools.Scope, tool string, args json.RawMessage) (string, error) {
@@ -258,11 +262,15 @@ func (r *mcpRuntime) execution(sessionID string, tokenScope mcpserver.TokenScope
 
 // permission is the user's AI permission, limited by the token's scope.
 func (r *mcpRuntime) permission(ctx context.Context, tokenScope mcpserver.TokenScope, scope tools.Scope) (guard.Config, error) {
+	return r.assetPermission(ctx, tokenScope, tools.ResolveGrantDeviceID(ctx, r.registry, scope))
+}
+
+func (r *mcpRuntime) assetPermission(ctx context.Context, tokenScope mcpserver.TokenScope, assetID string) (guard.Config, error) {
 	config, err := r.guard.Snapshot(ctx)
 	if err != nil {
 		return guard.Config{}, err
 	}
-	config, err = r.guard.WithDeviceMode(ctx, config, tools.ResolveGrantDeviceID(ctx, r.registry, scope))
+	config, err = r.guard.WithDeviceMode(ctx, config, assetID)
 	if err != nil {
 		return guard.Config{}, err
 	}
@@ -484,6 +492,9 @@ func (r *mcpRuntime) Call(ctx context.Context, caller mcpserver.Caller, name str
 	output, err := r.run(ctx, caller, callID, name, args, &confirmation)
 	r.record(ctx, caller, callID, name, output, err, confirmation, time.Since(started), exchange)
 	result := mcpserver.ModelResult(output)
+	if caller.Hosts != nil && name == mcpserver.ListHostsTool && output.OK {
+		result.Text = output.Text
+	}
 	if err != nil {
 		result = mcpserver.CallResult{Text: err.Error(), IsError: true}
 	}
@@ -503,6 +514,23 @@ func (r *mcpRuntime) Call(ctx context.Context, caller mcpserver.Caller, name str
 // run resolves the call's scope and runs it. Host-bound tools run in the scope of the target their arguments name,
 // authorized like an assistant conversation's binding.
 func (r *mcpRuntime) run(ctx context.Context, caller mcpserver.Caller, callID, name string, args json.RawMessage, confirmation *string) (tools.Output, error) {
+	if caller.Hosts != nil {
+		switch name {
+		case mcpserver.ListHostsTool:
+			return r.listMCPHosts(ctx, caller.Hosts, args), nil
+		case mcpserver.ExecCommandTool:
+			if caller.Hosts.Exec {
+				scope, command, err := r.mcpHostCommand(ctx, caller, args)
+				if err != nil {
+					return tools.Fail(err), nil
+				}
+				release := r.holdHostSession(scope.SessionID)
+				defer release()
+				return r.invoke(ctx, caller, callID, scope, "exec_commands", command, confirmation)
+			}
+		}
+		return tools.Fail(msg.Errorf("Unknown tool %s", name)), nil
+	}
 	if name == mcpConnectionsTool && r.connections != nil {
 		listed := r.connections(ctx)
 		if listed == nil {
@@ -514,11 +542,6 @@ func (r *mcpRuntime) run(ctx context.Context, caller mcpserver.Caller, callID, n
 		}
 		return tools.OK(string(encoded)), nil
 	}
-	if caller.Scope != mcpserver.ScopeFull {
-		// Rules, device grants and session approvals the user made for the assistant never answer for an operate
-		// token: everything that needs confirmation is asked. A full token follows the AI permission settings.
-		ctx = guard.WithAlwaysAsk(ctx)
-	}
 	scope := mcpConsoleScope
 	if _, targeted := tools.ExternalTargetOf(name); targeted {
 		var err error
@@ -529,6 +552,14 @@ func (r *mcpRuntime) run(ctx context.Context, caller mcpserver.Caller, callID, n
 		if err := r.validateScope(ctx, scope); err != nil {
 			return tools.Fail(err), nil
 		}
+	}
+	return r.invoke(ctx, caller, callID, scope, name, args, confirmation)
+}
+
+func (r *mcpRuntime) invoke(ctx context.Context, caller mcpserver.Caller, callID string, scope tools.Scope, name string, args json.RawMessage, confirmation *string) (tools.Output, error) {
+	if caller.Scope != mcpserver.ScopeFull {
+		// Standing authorizations for the assistant never answer an operate token's confirmations.
+		ctx = guard.WithAlwaysAsk(ctx)
 	}
 	decide := func(ctx context.Context, info tools.Interaction) (hitl.ResumeValue, error) {
 		answer, err := r.confirm(ctx, caller, scope, info)
@@ -573,6 +604,19 @@ func (r *mcpRuntime) confirm(ctx context.Context, caller mcpserver.Caller, scope
 		OwnerID: caller.OwnerID, TokenID: caller.TokenID, TokenName: caller.TokenName, ClientName: caller.ClientName, Tool: info.Tool, Risk: info.Risk, Rendered: info.Rendered,
 		Reason: info.Reason, Detail: info.Detail, Commands: info.Commands, RequiredEnvironmentNames: required,
 	}
+	if caller.Hosts != nil {
+		host, err := r.checkMCPHostSession(ctx, caller.Hosts, scope)
+		if err != nil || asset != scope.AssetID {
+			return hitl.ResumeValue{}, errMCPHostUnavailable
+		}
+		approval.Tool = mcpserver.ExecCommandTool
+		approval.Rendered = host.label() + "\n" + info.Rendered
+		var input tools.ExecCommandsArgs
+		if err := json.Unmarshal(args, &input); err != nil {
+			return hitl.ResumeValue{}, err
+		}
+		approval.Commands = input.Commands
+	}
 	if info.Preview != nil {
 		approval.PreviewTitle, approval.PreviewBefore, approval.PreviewAfter = info.Preview.Path, info.Preview.Before, info.Preview.After
 	}
@@ -593,6 +637,9 @@ func (r *mcpRuntime) confirm(ctx context.Context, caller mcpserver.Caller, scope
 		}
 	}
 	current, err := r.requestAsset(ctx, scope, info.Tool, args)
+	if err == nil && current == asset && caller.Hosts != nil {
+		err = r.recheckMCPHostApproval(ctx, caller, scope, args, required)
+	}
 	if err != nil || current != asset {
 		return hitl.ResumeValue{}, msg.New("The target of the operation changed while it waited for confirmation; it was not run")
 	}
@@ -663,7 +710,8 @@ func (r *mcpRuntime) Shutdown(context.Context) error {
 }
 
 type mcpStateDTO struct {
-	Supported bool `json:"supported"`
+	Supported          bool `json:"supported"`
+	SupportsHostAccess bool `json:"supportsHostAccess,omitempty"`
 	// Server is set on the browser-mode server: the tokens are the signed-in account's, the administrator turns the
 	// endpoint on (config.enabled) and it is served at /mcp on the server's own address.
 	Server bool            `json:"server,omitempty"`
@@ -681,8 +729,9 @@ type mcpConfigRequest struct {
 }
 
 type mcpTokenCreateRequest struct {
-	Name  string `json:"name"`
-	Scope string `json:"scope"`
+	Name  string                `json:"name"`
+	Scope string                `json:"scope"`
+	Hosts *mcpserver.HostAccess `json:"hosts,omitempty"`
 	// ExpiresAt (unix milliseconds, optional) is when the token stops working; zero never expires.
 	ExpiresAt int64 `json:"expiresAt,omitempty"`
 }
@@ -749,11 +798,11 @@ func (r *mcpRuntime) state(ctx context.Context) (mcpStateDTO, error) {
 			}
 		}
 		return mcpStateDTO{
-			Supported: true, Server: true, Config: mcpServerConfig{Enabled: enabled}, Status: mcpServerStatus{Running: enabled},
+			Supported: true, SupportsHostAccess: true, Server: true, Config: mcpServerConfig{Enabled: enabled}, Status: mcpServerStatus{Running: enabled},
 			Tokens: newMCPTokenInfos(tokens), RotationGraceSeconds: int(mcpserver.RotationGrace / time.Second),
 		}, nil
 	}
-	return mcpStateDTO{Supported: true, Config: mcpServerConfig(mcpserver.LoadConfig(ctx, r.settings)), Status: mcpServerStatus(r.server.Status()), Tokens: newMCPTokenInfos(tokens), RotationGraceSeconds: int(mcpserver.RotationGrace / time.Second)}, nil
+	return mcpStateDTO{Supported: true, SupportsHostAccess: true, Config: mcpServerConfig(mcpserver.LoadConfig(ctx, r.settings)), Status: mcpServerStatus(r.server.Status()), Tokens: newMCPTokenInfos(tokens), RotationGraceSeconds: int(mcpserver.RotationGrace / time.Second)}, nil
 }
 
 // registerMCPCommands exposes the MCP server settings. Where the server is not offered only the state command
@@ -786,7 +835,12 @@ func registerMCPCommands(dispatcher *ipc.Dispatcher, runtime *mcpRuntime) error 
 		},
 		func() error {
 			return ipc.Register(dispatcher, "mcp_token_create", func(ctx context.Context, _ *ipc.Call, input mcpTokenCreateRequest) (mcpTokenSecretDTO, error) {
-				scope, ok := mcpserver.ParseScope(input.Scope)
+				// Older servers must reject this scope instead of ignoring the new hosts field.
+				rawScope, restricted := strings.CutPrefix(input.Scope, "hosts:")
+				if restricted != (input.Hosts != nil) {
+					return mcpTokenSecretDTO{}, ipc.BadParam(errMCPHostUnavailable)
+				}
+				scope, ok := mcpserver.ParseScope(rawScope)
 				if !ok {
 					return mcpTokenSecretDTO{}, ipc.NewError(ipc.CodeBadParam, msg.Sprintf("Unknown token scope %q", input.Scope))
 				}
@@ -794,7 +848,20 @@ func registerMCPCommands(dispatcher *ipc.Dispatcher, runtime *mcpRuntime) error 
 				if err != nil {
 					return mcpTokenSecretDTO{}, err
 				}
-				secret, token, err := runtime.tokens.Create(ctx, owner, mcpserver.TokenSpec{Name: input.Name, Scope: scope, ExpiresAt: input.ExpiresAt})
+				spec := mcpserver.TokenSpec{Name: input.Name, Scope: scope, ExpiresAt: input.ExpiresAt, Hosts: input.Hosts}
+				if spec.Hosts != nil {
+					if spec, err = spec.Normalize(time.Now()); err != nil {
+						return mcpTokenSecretDTO{}, ipc.BadParam(err)
+					}
+					hosts, err := runtime.mcpHosts(ctx, spec.Hosts, "")
+					if err != nil {
+						return mcpTokenSecretDTO{}, err
+					}
+					if len(hosts) != len(spec.Hosts.AssetIDs) {
+						return mcpTokenSecretDTO{}, ipc.BadParam(errMCPHostUnavailable)
+					}
+				}
+				secret, token, err := runtime.tokens.Create(ctx, owner, spec)
 				if err != nil {
 					return mcpTokenSecretDTO{}, ipc.BadParam(err)
 				}

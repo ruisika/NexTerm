@@ -142,6 +142,18 @@ describe("ProjectWorkspaceStrip", () => {
     expect(onSelect).toHaveBeenCalledWith("ws-other");
   });
 
+  it("closes an inactive workspace from its tab without selecting it", () => {
+    const closeWorkspace = vi.fn().mockResolvedValue(true);
+    useUi.setState({ closeWorkspace });
+    const onSelect = renderStrip(projectFocusForGroup("p1"));
+    const close = mounted?.container.querySelector<HTMLButtonElement>('button[aria-label="Close workspace ws-child"]');
+    if (!close) throw new Error("Workspace tab close action not found");
+    click(close);
+
+    expect(closeWorkspace).toHaveBeenCalledExactlyOnceWith("ws-child");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("reorders across projects under All by workspace id", () => {
     const onReorder = vi.fn();
     renderStrip(ALL_PROJECTS, vi.fn(), onReorder);

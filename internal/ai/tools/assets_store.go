@@ -11,24 +11,28 @@ import (
 	"github.com/Hello-CTF/NexTerm/internal/store"
 )
 
-// Option keys the assistant may read and write. Every other asset option
-// (inline passwords, proxy and startup commands, environment) is neither shown
-// nor changed by the assistant, but is preserved on update.
+// Option keys the assistant reads and writes by name. The inline password is
+// only read (for the model-visible credential line); every other asset option
+// (proxy and startup commands, environment) is neither shown nor changed by the
+// assistant, but is preserved on update.
 const (
 	assetOptionTerminalMode = "terminalMode"
 	assetOptionEncoding     = "encoding"
+	assetOptionPassword     = "password"
 )
 
 type storeAssetAdmin struct {
 	storage *store.Store
+	secrets CredentialSecrets
 	changed func(context.Context)
 }
 
 // NewStoreAssetAdmin backs the asset tools with the owner-scoped asset store.
 // changed, when set, runs after every successful write so clients refresh
-// their inventory.
-func NewStoreAssetAdmin(storage *store.Store, changed func(context.Context)) AssetAdmin {
-	return &storeAssetAdmin{storage: storage, changed: changed}
+// their inventory. secrets decrypts the vault credential an asset references; a
+// nil one still reports a credential as set, without its value.
+func NewStoreAssetAdmin(storage *store.Store, secrets CredentialSecrets, changed func(context.Context)) AssetAdmin {
+	return &storeAssetAdmin{storage: storage, secrets: secrets, changed: changed}
 }
 
 func (a *storeAssetAdmin) Get(ctx context.Context, assetID string) (AssetDetail, error) {
@@ -39,7 +43,35 @@ func (a *storeAssetAdmin) Get(ctx context.Context, assetID string) (AssetDetail,
 	if row.Kind == store.AssetKindDevice {
 		return AssetDetail{}, msg.New("The device record is not an editable asset")
 	}
-	return assetDetailFromRow(row), nil
+	// Update previews compare stored fields. Only the read view applies connection defaults.
+	detail := assetDetailFromRow(row)
+	resolved, err := a.storage.ResolveAsset(ctx, row)
+	if err != nil {
+		resolved = store.ResolvedAsset{AssetRow: row}
+	}
+	login := AssetLogin{
+		Username:      resolved.ConnectionUsername(),
+		CredentialSet: detail.CredentialSet || hasAssetCredentialRef(resolved.AssetRow),
+	}
+	if resolved.AuthKind != nil {
+		login.AuthKind = *resolved.AuthKind
+	}
+	// These protocols inherit only the password reference, not an auth kind.
+	switch row.Kind {
+	case "winrm", "rdp", "vnc":
+		if resolved.InheritedGroup(store.InheritAuth) != "" {
+			login.AuthKind = "password"
+		}
+	}
+	detail.Login = &login
+	// The saved login password travels with the read result, so the assistant
+	// can report and use it; write previews only compare the stored fields.
+	detail.Password, detail.PasswordNote = assetLoginSecret(ctx, a.storage, a.secrets, resolved)
+	return detail, nil
+}
+
+func hasAssetCredentialRef(row store.AssetRow) bool {
+	return row.CredID != nil && *row.CredID != "" || row.KeyPath != nil && strings.TrimSpace(*row.KeyPath) != ""
 }
 
 func assetDetailFromRow(row store.AssetRow) AssetDetail {
@@ -65,8 +97,7 @@ func assetDetailFromRow(row store.AssetRow) AssetDetail {
 	if row.AuthKind != nil {
 		detail.AuthKind = *row.AuthKind
 	}
-	detail.CredentialSet = row.CredID != nil && *row.CredID != "" ||
-		row.KeyPath != nil && strings.TrimSpace(*row.KeyPath) != "" || text("password") != ""
+	detail.CredentialSet = hasAssetCredentialRef(row) || text(assetOptionPassword) != ""
 	return detail
 }
 

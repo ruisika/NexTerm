@@ -3,6 +3,7 @@ import type { McpApproval, McpApprovalsDTO, McpServerConfig, McpStateDTO, McpTok
 
 export type { McpApproval, McpApprovalsDTO, McpServerConfig, McpStateDTO, McpTokenInfo, McpTokenSecretDTO };
 
+export type McpHostAccess = NonNullable<McpTokenInfo["hosts"]>;
 export type McpTokenScope = "read_only" | "operate" | "full";
 
 // The desktop runs its own MCP server; the browser-mode server serves each signed-in account's tokens (state.server).
@@ -10,7 +11,8 @@ export type McpTokenScope = "read_only" | "operate" | "full";
 export const mcpApi = {
   get: () => call("mcp_server_get", {}),
   set: (config: McpServerConfig) => call("mcp_server_set", { ...config }),
-  createToken: (name: string, scope: McpTokenScope, expiresAt?: number) => call("mcp_token_create", expiresAt ? { name, scope, expiresAt } : { name, scope }),
+  createToken: (name: string, scope: McpTokenScope, expiresAt?: number, hosts?: McpHostAccess) =>
+    call("mcp_token_create", { name, scope: hosts ? `hosts:${scope}` : scope, ...(expiresAt ? { expiresAt } : {}), ...(hosts ? { hosts } : {}) }),
   rotateToken: (id: string) => call("mcp_token_rotate", { id }),
   revokeToken: (id: string) => call("mcp_token_revoke", { id }),
   approvals: () => call("mcp_approval_list", {}),

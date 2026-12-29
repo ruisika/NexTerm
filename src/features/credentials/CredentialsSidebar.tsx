@@ -1,16 +1,16 @@
-import { useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { vaultApi } from "../../ipc/commands";
-import { useUi } from "../../app/store";
-import { openCredentialsTab, useCredentialsTabId } from "../../app/store";
+import { vaultApi, type Credential, type CredentialAccount } from "../../ipc/commands";
+import { openCredentialsTab, useCredentialsTab, useUi } from "../../app/store";
 import { isWidthOverlayViewport } from "../../app/shell";
 import { NewCredentialModal } from "./NewCredentialModal";
 import { GenerateKeyModal } from "./GenerateKeyModal";
 import { KIND_META, KIND_ORDER, kindMeta } from "./meta";
+import { accountLogin, passwordAccounts } from "./credentialAccounts";
 import { useRefreshCredentials, useVaultUnlock } from "./useVaultUnlock";
 import { useVaultInitGate } from "./useVaultInitGate";
 import { LoadError } from "../../ui/LoadError";
-import { IconLock, IconPlus, IconSearch } from "../../ui/icons";
+import { assetIcon, IconLock, IconPlus, IconSearch } from "../../ui/icons";
 import { t } from "../../i18n";
 
 function closeOverlayDockAfterNav() {
@@ -26,8 +26,10 @@ export function CredentialsSidebar() {
   const unlock = useVaultUnlock();
   const { ensureVaultInit, vaultInitGate } = useVaultInitGate();
 
+  const selected = useCredentialsTab();
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<string | null>(null);
+  const [byAsset, setByAsset] = useState(!!selected?.credentialAssetId);
   const [page, setPage] = useState(0);
   const pageSize = 30;
   const [creating, setCreating] = useState(false);
@@ -47,7 +49,15 @@ export function CredentialsSidebar() {
     queryFn: () => vaultApi.listCredentials(),
     refetchOnWindowFocus: false,
   });
-  const selectedId = useCredentialsTabId();
+  const accounts = useMemo(
+    () => status.data?.unlocked && !credentials.isError && credentials.data ? passwordAccounts(credentials.data) : [],
+    [status.data?.unlocked, credentials.data, credentials.isError],
+  );
+  const accountEpoch = useUi((s) => s.accountEpoch);
+  useLayoutEffect(() => {
+    setSearch("");
+    setPage(0);
+  }, [accountEpoch, status.data?.unlocked]);
 
   if (!leftOpen) return null;
 
@@ -60,18 +70,26 @@ export function CredentialsSidebar() {
   const counts: Record<string, number> = {};
   for (const c of all) counts[c.kind] = (counts[c.kind] ?? 0) + 1;
   const activeKind = kindFilter && counts[kindFilter] ? kindFilter : null;
-  const list = all.filter((c) => {
-    if (activeKind && c.kind !== activeKind) return false;
-    if (!q) return true;
-    return c.name.toLowerCase().includes(q) || kindMeta(c.kind).label.toLowerCase().includes(q);
-  });
+  const showAccounts = byAsset && !!st?.unlocked;
+  const searchLabel = showAccounts ? t("Search asset names, addresses or users") : t("Search credentials");
+  const list: { credential: Credential; account?: CredentialAccount }[] = showAccounts
+    ? accounts.filter(({ account }) => !q || account.name.toLowerCase().includes(q) || accountLogin(account).toLowerCase().includes(q))
+    : all.filter((c) => {
+        if (activeKind && c.kind !== activeKind) return false;
+        return !q || c.name.toLowerCase().includes(q) || kindMeta(c.kind).label.toLowerCase().includes(q);
+      }).map((credential) => ({ credential }));
   const pageCount = Math.max(1, Math.ceil(list.length / pageSize));
   const currentPage = Math.min(page, pageCount - 1);
   const pageList = list.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
+  const unused = showAccounts ? 0 : all.filter((c) => c.usedBy.length === 0).length;
 
-  // A kind filter whose last credential was removed would show an empty list with no active chip.
-  const unused = all.filter((c) => c.usedBy.length === 0).length;
+  function selectFilter(kind: string | null, assets = false) {
+    if (assets !== showAccounts) setSearch("");
+    setByAsset(assets);
+    setKindFilter(kind);
+    setPage(0);
+  }
 
   return (
     <div
@@ -80,7 +98,7 @@ export function CredentialsSidebar() {
     >
       <div className="nx-panel-head flex h-[34px] shrink-0 items-center gap-1.5 px-2.5">
         <span className="text-xs font-semibold tracking-wide text-neutral-200">{t("Credentials")}</span>
-        <span className="nx-count">{all.length}</span>
+        <span className="nx-count">{showAccounts ? accounts.length : all.length}</span>
         <div className="nx-spacer" />
         {protectionOn && !locked && (
           <button
@@ -124,8 +142,8 @@ export function CredentialsSidebar() {
           </span>
           <input
             className="nx-input nx-input-sm"
-            placeholder={t("Search credentials")}
-            aria-label={t("Search credentials")}
+            placeholder={searchLabel}
+            aria-label={searchLabel}
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -138,24 +156,26 @@ export function CredentialsSidebar() {
       {all.length > 0 && (
         <div className="flex shrink-0 flex-wrap gap-1 px-2.5 pb-2">
           <FilterChip
-            active={activeKind === null}
+            active={!showAccounts && activeKind === null}
             label={t("All")}
             count={all.length}
-            onClick={() => {
-              setKindFilter(null);
-              setPage(0);
-            }}
+            onClick={() => selectFilter(null)}
           />
+          {st?.unlocked && (
+            <FilterChip
+              active={showAccounts}
+              label={t("Asset logins")}
+              count={accounts.length}
+              onClick={() => selectFilter(null, !showAccounts)}
+            />
+          )}
           {KIND_ORDER.filter((k) => counts[k]).map((k) => (
             <FilterChip
               key={k}
-              active={activeKind === k}
+              active={!showAccounts && activeKind === k}
               label={KIND_META[k].label}
               count={counts[k]}
-              onClick={() => {
-                setKindFilter((cur) => (cur === k ? null : k));
-                setPage(0);
-              }}
+              onClick={() => selectFilter(activeKind === k ? null : k)}
             />
           ))}
         </div>
@@ -166,7 +186,7 @@ export function CredentialsSidebar() {
           <div className="nx-hint px-2 py-6 text-center" role="status">
             {t("Loading…")}
           </div>
-        ) : credentials.isError && !credentials.data ? (
+        ) : credentials.isError && (!credentials.data || showAccounts) ? (
           <LoadError title={t("Failed to load credential list")} error={credentials.error} onRetry={() => void credentials.refetch()} />
         ) : list.length === 0 ? (
           <div className="nx-hint px-2 py-8 text-center">
@@ -181,38 +201,43 @@ export function CredentialsSidebar() {
                   {t("New credential")}
                 </button>
               </>
-            ) : (
-              t("No matching credentials")
-            )}
+            ) : showAccounts ? (
+              accounts.length ? t("No matching assets") : t("No assets use a saved password.")
+            ) : t("No matching credentials")}
           </div>
         ) : (
-          pageList.map((c) => {
+          pageList.map(({ credential: c, account }) => {
             const meta = kindMeta(c.kind);
-            const sel = c.id === selectedId;
+            const Icon = account ? assetIcon(account.kind) : meta.Icon;
+            const sel = c.id === selected?.credId && (!account || account.id === selected.credentialAssetId);
+            const login = account && accountLogin(account);
             return (
               <button
-                key={c.id}
+                key={account?.id ?? c.id}
                 className={`nx-row w-full text-left ${sel ? "is-selected" : ""}`}
-                title={`${c.name} · ${meta.label}`}
+                title={account ? `${account.name} · ${login}` : `${c.name} · ${meta.label}`}
                 onClick={() => {
-                  openCredentialsTab(c.id);
+                  openCredentialsTab(c.id, account?.id);
                   closeOverlayDockAfterNav();
                 }}
               >
                 <span
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${meta.bg} ${meta.tone}`}
                 >
-                  <meta.Icon size={14} />
+                  <Icon size={14} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[12.5px] text-neutral-200">{c.name}</span>
+                  <span className="block truncate text-[12.5px] text-neutral-200">{account?.name ?? c.name}</span>
                   <span className="block truncate text-[11px] text-neutral-500">
-                    {meta.label}
-                    {" · "}
-                    {c.usedBy.length > 0 ? (
-                      t("{length} assets in use", { length: c.usedBy.length })
-                    ) : (
-                      <span className="text-[var(--nx-fg-warning)]">{t("Unused")}</span>
+                    {account ? login || t("Not set") : (
+                      <>
+                        {meta.label}{" · "}
+                        {c.usedBy.length > 0 ? (
+                          t("{length} assets in use", { length: c.usedBy.length })
+                        ) : (
+                          <span className="text-[var(--nx-fg-warning)]">{t("Unused")}</span>
+                        )}
+                      </>
                     )}
                   </span>
                 </span>

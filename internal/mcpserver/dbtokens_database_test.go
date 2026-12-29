@@ -24,6 +24,26 @@ func seedMCPUser(t *testing.T, db *gorm.DB, name string) string {
 	return id
 }
 
+func TestDatabaseMCPHostTokenLifecycle(t *testing.T) {
+	db := dbtest.NewFixture(t).OpenStore(t).GORM()
+	owner := seedMCPUser(t, db, "alice")
+	secret, id := checkHostTokenLifecycle(t, owner, func() TokenStore { return NewDBTokens(db, nil) })
+	tokens := NewDBTokens(db, nil)
+	all, err := tokens.ListAll(t.Context())
+	if err != nil || len(all) != 1 || all[0].Hosts == nil || !all[0].Hosts.Exec || len(all[0].Hosts.AssetIDs) != 0 {
+		t.Fatalf("admin listing = %+v, %v", all, err)
+	}
+	for _, damaged := range []any{"{", "null", "{}", nil} {
+		if err := db.Model(&model.MCPToken{}).Where("id = ?", id).Update("hosts_json", damaged).Error; err != nil {
+			t.Fatal(err)
+		}
+		checkDamagedHostToken(t, tokens, owner, secret, id)
+	}
+	if _, err := tokens.RevokeAny(t.Context(), id); err != nil {
+		t.Fatalf("could not revoke damaged token: %v", err)
+	}
+}
+
 func TestDatabaseMCPTokensAreOwnerScoped(t *testing.T) {
 	db := dbtest.NewFixture(t).OpenStore(t).GORM()
 	ctx := context.Background()

@@ -20,6 +20,7 @@ type Caller struct {
 	OwnerID    string
 	TokenName  string
 	Scope      TokenScope
+	Hosts      *HostAccess `json:"-"`
 	ClientName string
 	SessionID  string
 }

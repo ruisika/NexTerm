@@ -8,6 +8,7 @@ import (
 
 	"github.com/Hello-CTF/NexTerm/internal/ai/guard"
 	"github.com/Hello-CTF/NexTerm/internal/ai/hitl"
+	"github.com/Hello-CTF/NexTerm/internal/ai/pirunner"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
@@ -117,7 +118,7 @@ func TestExecutionConfirmResumeSyncsBaseline(t *testing.T) {
 		schema.AssistantMessage("", []schema.ToolCall{{ID: "call-keys", Type: "function", Function: schema.FunctionCall{Name: "send_keys", Arguments: arguments}}}),
 		schema.AssistantMessage("finished", nil),
 	}}
-	chatAgent, err := adk.NewChatModelAgent(context.Background(), &adk.ChatModelAgentConfig{
+	chatAgent, err := pirunner.New(context.Background(), &adk.ChatModelAgentConfig{
 		Name: "arbitration", Description: "arbitration", Instruction: "Use the tool", Model: chatModel, MaxIterations: 3,
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: available, ExecuteSequentially: true}},
 	})

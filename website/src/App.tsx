@@ -4,9 +4,8 @@ import {
   Server, ShieldCheck, Share2, SquareTerminal, Sun, Waypoints, type LucideIcon,
 } from "lucide-react";
 import { FeatureDemos, type DemoMode } from "./Demos";
-import { CopyCommand, DownloadPicker } from "./Download";
+import { CopyCommand, DownloadPicker, repository } from "./Download";
 
-const repository = "https://github.com/Hello-CTF/NexTerm";
 const blob = `${repository}/blob/master`;
 const mcpCommand = 'claude mcp add --transport http nexterm http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token>"';
 type Language = "zh" | "en";
@@ -31,7 +30,7 @@ const copy = {
   zh: {
     meta: {
       title: "NexTerm - 开源、可自托管的终端与运维工作台",
-      description: "NexTerm 是开源、可自托管的终端与运维工作台：断网不丢的持久终端，动手前先确认的 AI 助手，文件、Docker、数据库和 Kubernetes 都在一个窗口里。支持 Windows、macOS、Linux、iOS 和 Android。",
+      description: "NexTerm 是开源、可自托管的终端与运维工作台：断网不丢的持久终端，动手前先确认的 AI 助手，文件、Docker、数据库和 Kubernetes 都在一个窗口里。提供 Windows、macOS 和 Linux 桌面安装包。",
     },
     nav: { features: "功能", ai: "AI", security: "安全", download: "下载", faq: "FAQ" }, navLabel: "页面导航",
     home: "NexTerm 首页", themeDark: "切换到浅色主题", themeLight: "切换到深色主题", language: "EN", languageLabel: "Switch to English",
@@ -39,7 +38,7 @@ const copy = {
     heroLead: "断线不丢的终端，", heroAccent: "不用切窗口的运维",
     intro: "NexTerm 是开源、可自托管的终端与运维工作台。持久终端断网后照常运行，AI 助手动手之前先问你，文件、容器、数据库和 Kubernetes 都在手边。",
     download: "下载 NexTerm", source: "在 GitHub 查看",
-    platforms: "Windows · macOS · Linux · iOS / iPadOS · Android · 自托管服务端",
+    platforms: "Windows · macOS · Linux",
     connectionsLabel: "支持的连接",
     connections: ["SSH", "WinRM", "Telnet", "本机终端", "Docker", "Kubernetes", "受管设备", "RDP", "VNC"],
     featuresKicker: "功能", featuresTitle: "常用的运维工具，都在这里",
@@ -50,7 +49,7 @@ const copy = {
       ops: ["文件、容器与数据库", "远程文件直接编辑和预览，文件和文件夹都能上传、下载。Docker 与 Compose、MySQL / PostgreSQL / Redis、端口转发和主机诊断都不用另开工具。"],
       kube: ["Kubernetes", "k9s 风格的集群标签页：看 YAML、事件和 Pod 日志，进 exec Shell，扩缩容、滚动重启。一个总览看全所有集群，Helm release 可查看和卸载。"],
       devices: ["设备与分享", "一行命令接入 Linux、macOS 或 Windows 设备，CPU、内存、磁盘超阈值或离线时提醒你。终端可以多端同时操作，也可以分享成限时链接，默认只读，随时吊销。"],
-      selfhost: ["自托管", "一条命令部署到自己的服务器：多用户、两步验证（TOTP）、审计日志、加密同步。数据库用 SQLite、PostgreSQL、MySQL 或 MariaDB。"],
+      selfhost: ["自托管", "自行构建服务端后可用：多用户、两步验证（TOTP）、审计日志、加密同步。数据库用 SQLite、PostgreSQL、MySQL 或 MariaDB。"],
     } as Record<FeatureId, Item>,
     seeDemo: "看演示",
     aiKicker: "AI 助手", aiTitle: "先问你，再动手", aiText: "AI 助手在当前主机上实际排查，而不是只贴一段建议。每一步执行了什么，都看得到。",
@@ -58,7 +57,7 @@ const copy = {
       ["确认与授权", "写操作先展示命令或 diff。信得过的主机和路径可以限时授权，免去逐条确认。"],
       ["计划、定时、记忆", "计划模式先出方案再执行；定时任务按计划巡检；长期记忆记住你的环境约定。"],
       ["模型自选", "任意 OpenAI 兼容接口，或通过 Anthropic Messages API 接入 Claude。内置 DeepSeek、Kimi、GLM、Ollama 预设。"],
-      ["MCP 服务器", "让 Claude Code 等 MCP 客户端调用 NexTerm 的工具。默认关闭，每个令牌限定范围，需要确认的操作仍在 NexTerm 里等你点头。"],
+      ["MCP 服务器", "让 Codex、Claude Code 等客户端调用 NexTerm 工具。可将令牌限定到指定 SSH 主机，单独开启命令执行。默认关闭，需要确认的操作在 NexTerm 中审批。"],
       ["语音输入", "在 AI 输入框或终端里点麦克风说话；用快捷键还可以写入 App 内的其他文本框。支持 OpenAI 兼容转写接口、Qwen3-ASR、豆包、Deepgram、AssemblyAI；在终端里只插入文字，默认不执行。"],
       ["信息脱敏", "可选的本地模型在内容发给 AI 服务前替换敏感信息。默认关闭，需先下载模型（约 147 MB）；图片不脱敏。"],
     ] as Item[],
@@ -79,7 +78,7 @@ const copy = {
       ["服务端出站", "多用户服务端替账号发起的连接会逐个检查地址：云元数据地址始终拒绝，服务器本机默认拒绝，由管理员放行。"],
     ] as Item[],
     securityMore: "完整的安全说明", e2eeMore: "端到端加密账号",
-    platformKicker: "下载", platformTitle: "装在电脑上，带在手机里，或部署到自己的服务器",
+    platformKicker: "下载", platformTitle: "选择桌面系统和处理器架构",
     faqKicker: "FAQ", faqTitle: "常见问题",
     faq: [
       ["关掉 App，终端还在吗？", "持久终端还在。桌面的本机终端，以及开启了持久终端的 SSH 主机和受管设备，都会在后台继续运行，回来在「后台会话」接管即可。\n临时终端断开就结束：Telnet 始终是临时终端；持久终端组件没就绪时新开的也是，标签上会注明。WinRM 终端随关闭结束。"],
@@ -87,7 +86,7 @@ const copy = {
       ["发给模型的内容能脱敏吗？", "能，但默认关闭：在「设置 → AI 信息脱敏」下载本地模型（约 147 MB）后开启。识别可能有遗漏，图片不会脱敏。"],
       ["同步是端到端加密吗？", "默认不是：登录时密码会发给服务端，运营者可以据此解密数据，所以请只登录你信任的服务端，并使用 HTTPS。\n从 2.1 版起，可以在 App 中为账号开启端到端加密，之后服务端无法读取同步数据。代价是浏览器只能管理账号；账号密钥和所有设备都丢失时，数据无法恢复。这是预览功能，尚未经过外部密码学专家审查，请先用测试账号试用。"],
       ["一定要部署服务端吗？", "不用，桌面 App 单独就能用。多设备同步、受管设备、分享和回放链接、浏览器访问，才需要自托管服务端。"],
-      ["手机和平板上能用吗？", "可以。iPhone 和 iPad 版在 App Store；Android 版（arm64，Android 8.0 及以上）下载 APK 安装。平板和展开的折叠屏可以分屏。\n移动端没有本机终端，可以连接 SSH 主机和受管设备，同样支持持久终端。在终端里长按选择文字，其他操作在终端工具栏的「⋯」菜单里。"],
+      ["这次发布包含哪些安装包？", "本次仅发布 Windows、macOS 和 Linux 的六个桌面安装包，每个平台均有 x64 和 ARM64 版本。移动端、服务端和设备代理不在本次发布范围内。"],
       ["怎么清除这台设备上的数据？", "在「设置 → 账号与同步 → 清除本机数据」退出登录并删除本机保存的内容，服务端上的数据保留。只卸载桌面版时，本机数据默认保留。"],
       ["怎么让 Claude Code 用上 NexTerm？", "在「设置 → MCP 服务器」开启并创建令牌，把卡片里的命令或配置复制到客户端。令牌范围可选「只读」「操作（始终确认）」或「完整（遵循 AI 权限）」。"],
       ["服务端连不上 localhost 的 Ollama？", "多用户服务端默认不连接服务器本机。请超级管理员开启「允许连接服务器主机」。桌面和移动 App 不受影响。"],
@@ -103,7 +102,7 @@ const copy = {
   en: {
     meta: {
       title: "NexTerm - Open source, self-hostable terminal and ops workbench",
-      description: "NexTerm is an open source, self-hostable terminal and ops workbench: persistent terminals that survive disconnects, an AI assistant that asks before it acts, and files, Docker, databases, and Kubernetes in one window. For Windows, macOS, Linux, iOS, and Android.",
+      description: "NexTerm is an open source, self-hostable terminal and ops workbench: persistent terminals that survive disconnects, an AI assistant that asks before it acts, and files, Docker, databases, and Kubernetes in one window. For Windows, macOS and Linux.",
     },
     nav: { features: "Features", ai: "AI", security: "Security", download: "Download", faq: "FAQ" }, navLabel: "Page navigation",
     home: "NexTerm home", themeDark: "Switch to light theme", themeLight: "Switch to dark theme", language: "中", languageLabel: "切换到中文",
@@ -111,7 +110,7 @@ const copy = {
     heroLead: "Terminals that survive disconnects.", heroAccent: "Ops that stay in one window.",
     intro: "NexTerm is an open source, self-hostable terminal and ops workbench. Persistent terminals keep running when the network drops, the AI assistant asks before it changes anything, and files, containers, databases, and Kubernetes are a tab away.",
     download: "Download NexTerm", source: "View on GitHub",
-    platforms: "Windows · macOS · Linux · iOS / iPadOS · Android · self-hosted server",
+    platforms: "Windows · macOS · Linux",
     connectionsLabel: "Supported connections",
     connections: ["SSH", "WinRM", "Telnet", "Local shell", "Docker", "Kubernetes", "Managed devices", "RDP", "VNC"],
     featuresKicker: "Features", featuresTitle: "The tools you reach for, in one place",
@@ -122,7 +121,7 @@ const copy = {
       ops: ["Files, containers, databases", "Edit and preview remote files in place, and upload or download files and whole folders. Docker and Compose, MySQL / PostgreSQL / Redis, port forwarding, and host diagnostics need no extra tool."],
       kube: ["Kubernetes", "A k9s-style cluster tab: YAML, events, Pod logs, exec shells, scaling, and rolling restarts. One overview covers every cluster, and Helm releases can be inspected and uninstalled."],
       devices: ["Devices and sharing", "Enroll a Linux, macOS, or Windows device with one command and get alerted on CPU, memory, disk, or downtime. Several devices can work in one terminal, or share it as an expiring link that is read-only by default and revocable."],
-      selfhost: ["Self-hosted", "One command puts it on your own server: multi-user accounts, TOTP, audit logs, and encrypted sync, on SQLite, PostgreSQL, MySQL, or MariaDB."],
+      selfhost: ["Self-hosted", "Build the server from source for multi-user accounts, TOTP, audit logs, and encrypted sync, on SQLite, PostgreSQL, MySQL, or MariaDB."],
     } as Record<FeatureId, Item>,
     seeDemo: "See the demo",
     aiKicker: "AI assistant", aiTitle: "It asks first, then acts", aiText: "The assistant investigates on the host itself instead of pasting advice, and every step it takes is visible.",
@@ -130,7 +129,7 @@ const copy = {
       ["Approvals and grants", "Writes show the command or diff first. Hosts and paths you trust can be granted for a set time to skip the prompt."],
       ["Plans, schedules, memory", "Plan mode proposes before it acts, scheduled tasks run routine checks, and long-term memory keeps your conventions."],
       ["Bring your own model", "Any OpenAI-compatible endpoint, or Claude through the Anthropic Messages API, with DeepSeek, Kimi, GLM, and Ollama presets."],
-      ["MCP server", "Let MCP clients such as Claude Code call NexTerm's tools. Off by default, each token is scoped, and actions that need approval still wait for you in NexTerm."],
+      ["MCP server", "Use NexTerm tools from Codex or Claude Code. Limit a token to selected SSH hosts and optionally allow commands. MCP is off by default. Approvals stay in NexTerm."],
       ["Voice input", "Tap the microphone in the AI input box or a terminal and speak; the shortcut also writes into other text fields in the app. Works with OpenAI-compatible transcription, Qwen3-ASR, Doubao, Deepgram, and AssemblyAI; in a terminal the text is inserted, not run, by default."],
       ["Data masking", "An optional local model replaces sensitive text before it reaches the AI service. Off by default, needs a model download (about 147 MB), and images are not masked."],
     ] as Item[],
@@ -151,7 +150,7 @@ const copy = {
       ["Server egress", "A multi-user server checks every address it connects to for an account: cloud metadata addresses are always refused, and the server host itself is refused until an administrator allows it."],
     ] as Item[],
     securityMore: "Full security notes", e2eeMore: "End-to-end encrypted accounts",
-    platformKicker: "Download", platformTitle: "On your desktop, on your phone, or on your own server",
+    platformKicker: "Download", platformTitle: "Choose your desktop platform and processor",
     faqKicker: "FAQ", faqTitle: "Frequently asked questions",
     faq: [
       ["Do terminals survive closing the app?", "Persistent terminals do. Desktop local terminals, plus SSH hosts and managed devices with persistent terminals enabled, keep running in the background; take them over from Background sessions.\nTemporary terminals end on disconnect: Telnet is always temporary, and so is a tab opened while the persistent terminal component is not ready (the tab says so). WinRM terminals end when closed."],
@@ -159,7 +158,7 @@ const copy = {
       ["Can content be masked before it reaches the model?", "Yes, once you turn it on: download the local model in Settings → AI data masking (about 147 MB) and enable it. Detection can miss things, and images are not masked."],
       ["Is sync end-to-end encrypted?", "Not by default: your password reaches the server at sign-in, and its operator could decrypt your data with it, so use only a server you trust, over HTTPS.\nFrom version 2.1, you can turn on end-to-end encryption for an account in the app; the server can then no longer read the synced data. In return, the browser can only manage the account, and if you lose the account key and all your devices, the data is gone. This is a preview that outside cryptography experts have not reviewed, so try it with a test account first."],
       ["Do I have to run a server?", "No. The desktop app works on its own. You need the self-hosted server for sync across devices, managed devices, share and replay links, and browser access."],
-      ["Does it run on phones and tablets?", "Yes. The iPhone and iPad app is on the App Store; Android (arm64, Android 8.0 or later) installs from an APK. Tablets and unfolded foldables can show split panes.\nThe mobile apps have no local terminals; they connect to SSH hosts and managed devices, with persistent terminals as on the desktop. Long-press in a terminal to select text; the other actions are in the ⋯ menu of the terminal toolbar."],
+      ["Which installers are included?", "This release includes six desktop installers, one each for x64 and ARM64 on Windows, macOS and Linux. It excludes mobile apps, the server and the device agent."],
       ["How do I erase the data on this device?", "Settings → Account and sync → Erase this device signs you out and deletes what the app stored here; data on the server is kept. Uninstalling the desktop app alone keeps this data by default."],
       ["How do I use NexTerm from Claude Code?", "Turn on Settings → MCP server, create a token, and copy the command or configuration from the card into your client. A token's scope is Read-only, Operate (always ask), or Full (follow AI permissions)."],
       ["The server can't reach Ollama on localhost?", "By default, a multi-user server does not connect to its own host. Have a super administrator turn on \"Allow connections to the server host\". Desktop and mobile apps are unaffected."],

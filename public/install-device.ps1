@@ -69,7 +69,7 @@ switch ($arch) {
   default { Fail (T 'bad_arch' $arch) }
 }
 
-$ReleaseBase = 'https://github.com/Hello-CTF/NexTerm/releases/download'
+$ReleaseBase = 'https://github.com/ruisika/NexTerm/releases/download'
 $Asset = "nexterm-agent_windows_${AssetArch}_${Version}.zip"
 $AssetUrl = "$ReleaseBase/v$Version/$Asset"
 $SumsUrl = "$ReleaseBase/v$Version/SHA256SUMS"

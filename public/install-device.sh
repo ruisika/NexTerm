@@ -4,7 +4,7 @@
 # Supports Linux/macOS x86_64/aarch64 (arm64) only. The binary is installed only after verification against the same release's SHA256SUMS, then the device is enrolled and a per-user background service is installed (Linux=systemd --user, macOS=launchd); no root required.
 set -eu
 
-RELEASE_BASE="https://github.com/Hello-CTF/NexTerm/releases/download"
+RELEASE_BASE="https://github.com/ruisika/NexTerm/releases/download"
 
 # Messages: English is the source; Chinese is shown when LC_ALL, LC_MESSAGES or LANG starts with zh.
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in zh*) LOCALE_ZH=1 ;; *) LOCALE_ZH=0 ;; esac

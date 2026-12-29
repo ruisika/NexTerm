@@ -2,18 +2,23 @@
 
 <img src="website/public/brand/nexterm-mark-128.png" width="88" alt="NexTerm" />
 
-# NexTerm
+# NexTerm · Personal Fork
 
 **One self-hostable workbench for every server you run.**
 
 [![Website](https://img.shields.io/badge/website-nexterm.work-516cd6)](https://nexterm.work/)
-[![Release](https://img.shields.io/github/v/release/Hello-CTF/NexTerm?color=516cd6)](https://github.com/Hello-CTF/NexTerm/releases/latest)
-[![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-516cd6)](https://apps.apple.com/app/id6824263774)
+[![Release](https://img.shields.io/github/v/release/ruisika/NexTerm?color=516cd6)](https://github.com/ruisika/NexTerm/releases/latest)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**English** | [中文](README.md) · [Website and live demos](https://nexterm.work/) · [Download](#install) · [Deploy the server](#deploy-the-server)
+**English** | [中文](README.md) · [Upstream website and demos](https://nexterm.work/) · [Download this fork](#install)
 
 </div>
+
+## Why I started this fork
+
+Some of the features I requested in [NexTerm](https://github.com/Hello-CTF/NexTerm) were removed in later releases. I still need them, so I decided to bring them back one by one and maintain them here.
+
+This first revision starts from upstream commit [`ee4c01464`](https://github.com/Hello-CTF/NexTerm/commit/ee4c01464cd7c3e836a35ebaffc84bbe665eb461). None of those features have been restored yet. Downloads, updates and installers use [ruisika/NexTerm releases](https://github.com/ruisika/NexTerm/releases) with independent signing keys.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="website/public/images/shell-light.jpg" />
@@ -27,7 +32,7 @@ NexTerm brings SSH, remote desktops, files, containers, databases, Kubernetes an
 - **Persistent terminals**: keep running when the app closes or the network drops; take them over later, from this or another device, with the missed output
 - **Terminal tools**: command blocks, history search and replay, broadcast, splits and layout templates, keyword highlighting, trzsz file transfer
 - **Sharing and replay**: give a terminal an expiring preview link, read-only by default, with optional control; share a synced terminal history as an encrypted replay link anyone can watch in a browser without signing in
-- **AI assistant**: diagnoses from terminals, files, containers and clusters, and writes wait for you; the MCP server offers the same tools to Claude Code and other clients
+- **AI assistant**: diagnoses from terminals, files, containers and clusters, and writes wait for you. The [MCP server](docs/features.en.md#mcp-server) can limit Codex, Claude Code and other clients to selected SSH hosts, with optional single-host command execution
 - **Voice input**: tap the microphone in the AI input box or a terminal and speak, or use the shortcut to write into other text fields in the app; with several recognition services, hotwords and corrections
 - **Everyday ops**: remote file editing and previews, folder upload and download, Docker, MySQL / PostgreSQL / Redis, port forwarding, host monitoring, services and logs
 - **Kubernetes**: k9s-style cluster tabs, a multi-cluster overview and cross-cluster search, Helm release views and uninstall
@@ -40,16 +45,15 @@ See [Features](docs/features.en.md) for details. By default, sync is not end-to-
 
 ## Install
 
-| Platform | Get it (desktop and Android packages from [Releases](https://github.com/Hello-CTF/NexTerm/releases/latest)) |
+This release includes six desktop installers. It excludes mobile apps, the server and the device agent.
+
+| Platform | [Download desktop installers](https://github.com/ruisika/NexTerm/releases/latest) |
 | --- | --- |
-| iPhone / iPad | [App Store](https://apps.apple.com/app/id6824263774); join [TestFlight](https://testflight.apple.com/join/ds62pzPz) for early builds |
 | Windows (amd64 / arm64) | `nexterm-desktop_windows_<arch>_x.y.z.exe` |
 | macOS (Apple Silicon / Intel) | `nexterm-desktop_macos_<arch>_x.y.z.dmg` |
 | Linux desktop (amd64 / arm64) | `nexterm-desktop_linux_<arch>_x.y.z.deb` |
-| Android 8.0+ (arm64) | `nexterm-desktop_android_arm64_x.y.z.apk` |
-| Linux server | See [Deploy the server](#deploy-the-server) |
 
-The desktop app checks for updates and verifies their Minisign signature before installing; an update takes effect when the app restarts. A Linux install from the `.deb` package is pointed to the new package instead of replacing system files in place. The Android app also reports new versions; download the APK and install it yourself.
+The desktop app checks for updates and verifies their Minisign signature before installing; an update takes effect when the app restarts. A Linux install from the `.deb` package is pointed to the new package instead of replacing system files in place.
 
 <details>
 <summary>Install tips</summary>
@@ -89,15 +93,7 @@ On phones and tablets, long-press in a terminal to select text, drag the handles
 
 ## Deploy the server
 
-On a glibc-based Linux with systemd (amd64 / arm64), run:
-
-```bash
-curl -fsSL https://nexterm.work/install.sh | sudo bash
-```
-
-The installer prints the initial password of the `admin` super administrator once. The service listens on `127.0.0.1:8080`: run `ssh -L 8080:127.0.0.1:8080 user@server` and open `http://localhost:8080`, or put an HTTPS reverse proxy in front. Run the same command again to upgrade.
-
-See the [server guide](deploy/systemd/README.md) for upgrades, backup, reverse proxies, external databases, health checks and logging.
+The one-line installers require server and device agent packages that this release does not include. For existing deployments, see the [server guide](deploy/systemd/README.md).
 
 ## Documentation
 
@@ -113,7 +109,8 @@ See the [server guide](deploy/systemd/README.md) for upgrades, backup, reverse p
 ## Development
 
 ```bash
-pnpm install && pnpm build && go build ./...
+task doctor
+pnpm install --frozen-lockfile && pnpm build && GOEXPERIMENT=simd go build ./...
 task check
 ```
 

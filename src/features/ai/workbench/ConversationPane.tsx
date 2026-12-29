@@ -16,11 +16,13 @@ import { t } from "../../../i18n";
 // ConversationPane is the read-only middle of the workbench: the selected conversation with its light actions.
 // Continuing, confirming and stopping happen in the AI dock.
 export function ConversationPane({
+  visible,
   summary,
   hostLabel,
   record,
   onDeleted,
 }: {
+  visible: boolean;
   summary: AiConversationSummaryDto | null;
   hostLabel: string;
   record: ConversationRecord;
@@ -83,7 +85,7 @@ export function ConversationPane({
           <IconTrash size={12} />
         </button>
       </div>
-      <ConversationReadView record={record} running={running} />
+      <ConversationReadView visible={visible} record={record} running={running} />
     </div>
   );
 }

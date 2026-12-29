@@ -190,7 +190,7 @@ describe("UpdateCard check flow", () => {
   });
 
   it("offers the APK on Android as an available update without an install button", () => {
-    const downloadUrl = "https://github.com/Hello-CTF/NexTerm/releases/download/v2.0.1/nexterm-desktop_android_arm64_2.0.1.apk";
+    const downloadUrl = "https://github.com/ruisika/NexTerm/releases/download/v2.0.1/nexterm-desktop_android_arm64_2.0.1.apk";
     useUpdateStore.setState({
       status: makeStatus({
         version: "2.0.1", canInstall: false, assetName: "nexterm-desktop_android_arm64_2.0.1.apk", downloadUrl,
@@ -517,14 +517,14 @@ describe("UpdateBanner desktop banner", () => {
 describe("UpdateCard release details", () => {
   it("shows release notes collapsed, the release page link and an explicit skip", async () => {
     useUpdateStore.setState({
-      status: makeStatus({ notes: "## Fixes\n- faster", releaseUrl: "https://github.com/Hello-CTF/NexTerm/releases/tag/v0.3.0" }),
+      status: makeStatus({ notes: "## Fixes\n- faster", releaseUrl: "https://github.com/ruisika/NexTerm/releases/tag/v0.3.0" }),
     });
     mounted = mount(createElement(UpdateCard));
     const details = mounted.container.querySelector<HTMLDetailsElement>('[data-testid="update-notes"]');
     expect(details?.open).toBe(false);
     expect(details?.textContent).toContain("faster");
     const link = [...mounted.container.querySelectorAll("a")].find((a) => a.textContent === "GitHub release page");
-    expect(link?.getAttribute("href")).toBe("https://github.com/Hello-CTF/NexTerm/releases/tag/v0.3.0");
+    expect(link?.getAttribute("href")).toBe("https://github.com/ruisika/NexTerm/releases/tag/v0.3.0");
 
     clickButton(mounted.container, "Skip this version");
     await flush();

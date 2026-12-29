@@ -93,8 +93,8 @@ func newMCPTestRuntime(t *testing.T, mode guard.Mode) *mcpTestRuntime {
 	if err := guardManager.Set(ctx, guard.Config{Mode: mode}); err != nil {
 		t.Fatal(err)
 	}
-	deps := tools.WithStore(tools.Dependencies{}, database, nil)
-	deps.Assets = tools.NewStoreAssetAdmin(database, func(context.Context) {})
+	deps := tools.WithStore(tools.Dependencies{}, database, nil, nil)
+	deps.Assets = tools.NewStoreAssetAdmin(database, nil, func(context.Context) {})
 	h := &mcpTestRuntime{database: database, pending: make(chan mcpserver.Approval, 8), assets: map[string]string{}, revoked: map[string]bool{}}
 	deps.DockerPS = func(ctx context.Context, _ string) ([]tools.Container, error) {
 		h.mu.Lock()

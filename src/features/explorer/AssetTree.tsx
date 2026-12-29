@@ -25,7 +25,6 @@ import { useServerAccountRestrictions } from "../auth/useServerAccountRestrictio
 import { HOST_APP_LIMIT_TEXT, hostAppLimits } from "./hostAppLimits";
 import { ServerRestrictionNote } from "../auth/ServerRestrictionNote";
 import { Select } from "../../ui/Select";
-import { copyText } from "../../ui/clipboard";
 import { describeError } from "../../ui/errorText";
 import { treeRowKeys } from "../../ui/rovingKeys";
 import { LoadError } from "../../ui/LoadError";
@@ -34,7 +33,8 @@ import { useVaultInitGate } from "../credentials/useVaultInitGate";
 import { cloneAsset } from "./assetClone";
 import { useAssetVisibility } from "./assetVisibility";
 import { restrictTemplateForServer, useConnectTemplates, type ConnectTemplate } from "./connectTemplates";
-import { formatSshCommand, sshCommandCopyable } from "./sshCommand";
+import { sshCommandCopyable } from "./sshCommand";
+import { copySshCommand } from "./copySshCommand";
 import { useGroupCollapse } from "./groupCollapse";
 import { normalizeAssetTags } from "./assetSearch";
 import { BACKUP_BEFORE_OVERWRITE_KEY, FILE_CHANNEL_KEY, PASTE_NO_RANDOM_DIR_KEY, PASTE_TERMINAL_DIR_KEY, PASTE_UPLOAD_DIR_KEY, validatePasteDirOptions } from "../terminal/pasteUploadDir";
@@ -662,16 +662,6 @@ export function AssetTree() {
     pushToast("info", tr("Unhide canceled for \"{name}\"", { name: a.name }));
   };
 
-  const onCopySshCommand = async (a: Asset) => {
-    const command = formatSshCommand(a);
-    try {
-      await copyText(command);
-      pushToast("success", tr("Copied SSH command: {command}", { command }));
-    } catch (e) {
-      pushToast("error", tr("Cannot copy: {value}", { value: describeError(e) }));
-    }
-  };
-
   const onConnectAsUser = async (a: Asset) => {
     const host = a.host?.trim();
     if (!host) return;
@@ -1114,8 +1104,8 @@ export function AssetTree() {
             kind: "item" as const,
             label: tr("Copy SSH command"),
             icon: <IconTerminal size={13} />,
-            hint: tr("Paste into any terminal to use"),
-            onSelect: () => void onCopySshCommand(asset),
+            hint: asset.authKind === "key" || asset.authKind === "agent" ? undefined : tr("Includes the saved password if available (sshpass)"),
+            onSelect: () => void copySshCommand(asset),
           }]
         : []),
       ...(canConnectAs

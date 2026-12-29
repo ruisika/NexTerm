@@ -14,6 +14,7 @@ import (
 	aicontext "github.com/Hello-CTF/NexTerm/internal/ai/context"
 	"github.com/Hello-CTF/NexTerm/internal/ai/guard"
 	"github.com/Hello-CTF/NexTerm/internal/ai/hitl"
+	"github.com/Hello-CTF/NexTerm/internal/ai/pirunner"
 	"github.com/Hello-CTF/NexTerm/internal/ai/tools"
 	"github.com/Hello-CTF/NexTerm/internal/msg"
 	"github.com/cloudwego/eino/adk"
@@ -57,7 +58,7 @@ func (m *Manager) runJob(state *runState) {
 		}
 		resumePaused := false
 		state.pendingMu.Lock()
-		if paused && state.ctx.Err() == nil && state.eino.resume != nil {
+		if paused && state.ctx.Err() == nil && state.pi.resume != nil {
 			resumePaused = true
 			state.running = true
 			state.installIterationLocked()
@@ -70,7 +71,7 @@ func (m *Manager) runJob(state *runState) {
 			}
 			state.finalizeMu.Lock()
 			state.pendingMu.Lock()
-			if state.eino != nil && state.eino.resume != nil && !state.completed && state.ctx.Err() == nil {
+			if state.pi != nil && state.pi.resume != nil && !state.completed && state.ctx.Err() == nil {
 				state.running = true
 				state.installIterationLocked()
 				state.pendingMu.Unlock()
@@ -137,7 +138,7 @@ func (m *Manager) runJob(state *runState) {
 			// Paused before the first step completed: nothing ran, so there
 			// is no checkpoint to resume from and a resume starts the
 			// instruction afresh instead of ending the takeover.
-			fresh := !m.checkpointExists(state) && state.eino != nil && state.eino.steps == 0 && state.eino.answer == ""
+			fresh := !m.checkpointExists(state) && state.pi != nil && state.pi.steps == 0 && state.pi.answer == ""
 			if !fresh && !m.awaitCheckpoint(state) {
 				result.err = msg.New("The takeover checkpoint could not be persisted; the pause cannot be resumed")
 				m.complete(state, result)
@@ -195,21 +196,20 @@ func (m *Manager) runJob(state *runState) {
 }
 
 func (m *Manager) run(iterCtx context.Context, state *runState) runResult {
-	if state.eino == nil {
-		if err := m.initializeEino(state); err != nil {
+	if state.pi == nil {
+		if err := m.initializePi(state); err != nil {
 			return runResult{err: err}
 		}
 	}
-	runtime := state.eino
+	runtime := state.pi
 	cancelOption, cancelFn := adk.WithCancel()
 	state.pendingMu.Lock()
 	state.cancelFn = cancelFn
 	state.cancelOutcome = make(chan error, 1)
-	paused := state.userPaused
-	state.pendingMu.Unlock()
-	if paused {
-		m.cancelIteration(cancelFn, state, true)
+	if state.userPaused {
+		m.cancelIterationLocked(state, true)
 	}
+	state.pendingMu.Unlock()
 	options := []adk.AgentRunOption{cancelOption, adk.WithCheckPointID(state.id)}
 	var iterator *adk.AsyncIterator[*adk.AgentEvent]
 	var err error
@@ -268,7 +268,7 @@ func isTimeoutEscalation(err error) bool {
 	return errors.As(err, &cancelErr) && cancelErr.Info != nil && cancelErr.Info.Escalated && cancelErr.Info.Timeout
 }
 
-func (m *Manager) initializeEino(state *runState) error {
+func (m *Manager) initializePi(state *runState) error {
 	permission, err := m.deps.Permission(state.ctx)
 	if err != nil {
 		return err
@@ -295,27 +295,31 @@ func (m *Manager) initializeEino(state *runState) error {
 		permission: permission, allowWrite: state.args.AllowWrite == nil || *state.args.AllowWrite,
 	}
 	execution := &actionExecution{manager: m, state: state, runtime: runtime}
-	einoTools, err := execution.tools()
+	hostTools, err := execution.tools()
 	if err != nil {
 		return err
 	}
-	toolNames, err := tools.ToolNames(state.ctx, einoTools)
+	toolNames, err := tools.ToolNames(state.ctx, hostTools)
 	if err != nil {
 		return err
 	}
 	toolSafety, unknownTool := tools.NewToolSafety(toolNames, ErrResumeMismatch, ErrStaleOwnership)
-	chatAgent, err := adk.NewChatModelAgent(state.ctx, &adk.ChatModelAgentConfig{
+	chatAgent, err := pirunner.New(state.ctx, &adk.ChatModelAgentConfig{
 		Name: "nexterm-takeover", Description: "Terminal takeover assistant",
 		Instruction: "Act on the fresh terminal screen provided before each model call; do not repeat stale screens back.",
 		Model:       chatModel, MaxIterations: state.args.MaxSteps,
-		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: einoTools, ExecuteSequentially: true, UnknownToolsHandler: unknownTool}, ReturnDirectly: map[string]bool{"done": true}},
+		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: hostTools, ExecuteSequentially: true, UnknownToolsHandler: unknownTool}, ReturnDirectly: map[string]bool{"done": true}},
 		Handlers:    []adk.ChatModelAgentMiddleware{&screenHandler{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, manager: m, state: state}, toolSafety},
-	})
+	}, pirunner.WithPause(func() bool {
+		state.pendingMu.Lock()
+		defer state.pendingMu.Unlock()
+		return state.userPaused
+	}))
 	if err != nil {
 		return err
 	}
 	runtime.runner = adk.NewRunner(state.ctx, adk.RunnerConfig{Agent: chatAgent, EnableStreaming: true, CheckPointStore: m.checkpoints})
-	state.eino = runtime
+	state.pi = runtime
 	return nil
 }
 
@@ -364,7 +368,7 @@ func (h *screenHandler) BeforeModelRewriteState(ctx context.Context, agentState 
 }
 
 func (m *Manager) consume(iterCtx context.Context, state *runState, iterator *adk.AsyncIterator[*adk.AgentEvent]) runResult {
-	runtime := state.eino
+	runtime := state.pi
 	for {
 		event, ok := iterator.Next()
 		if !ok {
@@ -527,11 +531,11 @@ func (m *Manager) emitToolResult(iterCtx context.Context, state *runState, messa
 		return msg.Errorf("Failed to parse the result of take-over tool %s: %w", message.ToolName, err)
 	}
 	if message.ToolName == "done" {
-		state.eino.answer = result.Text
+		state.pi.answer = result.Text
 		if result.OK {
-			state.eino.reason, state.eino.status = msg.T("Task completed"), EndCompleted
+			state.pi.reason, state.pi.status = msg.T("Task completed"), EndCompleted
 		} else {
-			state.eino.reason, state.eino.status = msg.T("Task failed"), EndFailed
+			state.pi.reason, state.pi.status = msg.T("Task failed"), EndFailed
 		}
 	}
 	text, cut := takeoverPrefix(result.Text, 64<<10)

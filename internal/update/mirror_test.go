@@ -86,10 +86,10 @@ func TestFetchReleasesReportsBothFailures(t *testing.T) {
 
 func TestFetchReleasesRejectsAnIndexWithForeignAssetURLs(t *testing.T) {
 	for _, assetURL := range []string{
-		"https://example.com/Hello-CTF/NexTerm/releases/download/v1.4.0/x.deb",
-		"http://github.com/Hello-CTF/NexTerm/releases/download/v1.4.0/x.deb",
-		"https://github.com/Hello-CTF/NexTerm/releases/download/../../../other/repo/x.deb",
-		"https://github.com/Other/NexTerm/releases/download/v1.4.0/x.deb",
+		"https://example.com/ruisika/NexTerm/releases/download/v1.4.0/x.deb",
+		"http://github.com/ruisika/NexTerm/releases/download/v1.4.0/x.deb",
+		"https://github.com/ruisika/NexTerm/releases/download/../../../other/repo/x.deb",
+		"https://github.com/Hello-CTF/NexTerm/releases/download/v1.4.0/x.deb",
 	} {
 		var apiCalls, mirrorCalls atomic.Int32
 		api := releaseListServer(t, http.StatusForbidden, nil, &apiCalls)
@@ -104,30 +104,49 @@ func TestFetchReleasesRejectsAnIndexWithForeignAssetURLs(t *testing.T) {
 
 func TestFetchReleasesRejectsAnIndexWithAForeignReleasePage(t *testing.T) {
 	var apiCalls, mirrorCalls atomic.Int32
-	releases := mirrorTestReleases(mirrorTestAsset)
-	releases[0].HTMLURL = "https://example.com/phish"
 	api := releaseListServer(t, http.StatusForbidden, nil, &apiCalls)
-	mirror := releaseListServer(t, http.StatusOK, releases, &mirrorCalls)
-	manager := &Manager{APIURL: api.URL, MirrorURL: mirror.URL}
-	if _, err := manager.fetchReleases(context.Background()); err == nil || !strings.Contains(err.Error(), "untrusted page") {
-		t.Fatalf("err = %v", err)
+	manager := &Manager{APIURL: api.URL}
+	index := func(page string) string {
+		releases := mirrorTestReleases(mirrorTestAsset)
+		releases[0].HTMLURL = page
+		return releaseListServer(t, http.StatusOK, releases, &mirrorCalls).URL
 	}
-	releases[0].HTMLURL = "https://github.com/Hello-CTF/NexTerm/releases/tag/v1.4.0"
-	mirror = releaseListServer(t, http.StatusOK, releases, &mirrorCalls)
-	manager.MirrorURL = mirror.URL
+	for _, page := range []string{"https://example.com/phish", "https://github.com/Hello-CTF/NexTerm/releases/tag/v1.4.0"} {
+		manager.MirrorURL = index(page)
+		if _, err := manager.fetchReleases(context.Background()); err == nil || !strings.Contains(err.Error(), "untrusted page") {
+			t.Fatalf("%s: err = %v", page, err)
+		}
+	}
+	manager.MirrorURL = index("https://github.com/ruisika/NexTerm/releases/tag/v1.4.0")
 	if _, err := manager.fetchReleases(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestDefaultSourcesRestrictAssetURLs(t *testing.T) {
-	manager := &Manager{}
-	if manager.releasesMirror() != DefaultReleasesMirror || manager.assetURLPrefix() != DefaultAssetURLPrefix {
-		t.Fatalf("mirror = %q, prefix = %q", manager.releasesMirror(), manager.assetURLPrefix())
+type rateLimitedTransport struct {
+	requests []string
+}
+
+func (r *rateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.requests = append(r.requests, req.URL.Scheme+"://"+req.URL.Host+req.URL.Path)
+	return &http.Response{StatusCode: http.StatusForbidden, Status: "403 Forbidden", Body: http.NoBody}, nil
+}
+
+func TestDefaultSourceOnlyContactsTheFork(t *testing.T) {
+	transport := &rateLimitedTransport{}
+	manager := &Manager{HTTPClient: &http.Client{Transport: transport}}
+	if _, err := manager.fetchReleases(context.Background()); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(transport.requests) != 1 || transport.requests[0] != "https://api.github.com/repos/ruisika/NexTerm/releases" {
+		t.Fatalf("unexpected release requests: %v", transport.requests)
+	}
+	if manager.assetURLPrefix() != "https://github.com/ruisika/NexTerm/releases/download/" {
+		t.Fatalf("prefix = %q", manager.assetURLPrefix())
 	}
 	custom := &Manager{APIURL: "http://127.0.0.1:1/releases"}
-	if custom.releasesMirror() != "" || custom.assetURLPrefix() != "" {
-		t.Fatalf("a custom API must not fall back to the official index: mirror = %q, prefix = %q", custom.releasesMirror(), custom.assetURLPrefix())
+	if custom.assetURLPrefix() != "" {
+		t.Fatalf("a custom API must not inherit the default prefix: %q", custom.assetURLPrefix())
 	}
 }
 

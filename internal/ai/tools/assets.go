@@ -37,9 +37,25 @@ type AssetDetail struct {
 	// CredentialSet reports a vault credential reference, an inline password or
 	// a key path: whether the asset has credentials, never their values.
 	CredentialSet bool
-	Builtin       bool
+	// Password is the saved login password of the asset, read from the
+	// referenced vault credential or the inline password option, so the result
+	// the assistant shows can carry it. A private-key credential is never read.
+	Password string
+	// PasswordNote explains a referenced credential that could not be read, so
+	// the model asks the user instead of assuming there is no password.
+	PasswordNote string
+	// Login holds the resolved connection fields for reads. Write previews
+	// still compare the stored fields, without filling in group defaults.
+	Login   *AssetLogin
+	Builtin bool
 	// Version is the compare-and-swap token (the stored update time).
 	Version int64
+}
+
+type AssetLogin struct {
+	Username      string
+	AuthKind      string
+	CredentialSet bool
 }
 
 // AssetFields are the asset fields the assistant may write. A nil field is left
@@ -101,7 +117,12 @@ func (r *Registry) assetGet(ctx context.Context, scope Scope, raw []byte) Output
 	if err != nil {
 		return Fail(err)
 	}
-	return OK(strings.Join(assetLines(detail), "\n"))
+	if login := detail.Login; login != nil {
+		detail.Username, detail.AuthKind, detail.CredentialSet = login.Username, login.AuthKind, login.CredentialSet
+	}
+	lines := assetLines(detail, true)
+	text, truncated := capText(strings.Join(lines, "\n"))
+	return Output{OK: true, Text: text, Truncated: truncated, AssetLinks: []AssetLink{{ID: detail.ID, End: len(lines[0])}}}
 }
 
 func (r *Registry) assetCreate(ctx context.Context, scope Scope, raw []byte) Output {
@@ -121,7 +142,7 @@ func (r *Registry) assetCreate(ctx context.Context, scope Scope, raw []byte) Out
 	if err != nil {
 		return Fail(err)
 	}
-	return Output{OK: true, Text: msg.Sprintf("Asset created\n%s", strings.Join(assetLines(detail), "\n"))}
+	return Output{OK: true, Text: msg.Sprintf("Asset created\n%s", strings.Join(assetLines(detail, false), "\n"))}
 }
 
 func (r *Registry) assetUpdate(ctx context.Context, scope Scope, raw []byte) Output {
@@ -144,7 +165,7 @@ func (r *Registry) assetUpdate(ctx context.Context, scope Scope, raw []byte) Out
 	if err != nil {
 		return Fail(err)
 	}
-	return OK(msg.Sprintf("Asset updated\n%s", strings.Join(assetLines(detail), "\n")))
+	return OK(msg.Sprintf("Asset updated\n%s", strings.Join(assetLines(detail, false), "\n")))
 }
 
 // prepareAssetWrite builds the confirmation preview of an asset write: a
@@ -242,9 +263,11 @@ func applyAssetFields(base AssetDetail, fields AssetFields) AssetDetail {
 	return base
 }
 
-// assetLines renders the model-visible fields of an asset. Credentials appear
-// only as set or not set.
-func assetLines(detail AssetDetail) []string {
+// assetLines renders the fields of an asset. withPassword adds the saved login
+// password, so the assistant and the user read it straight from the result;
+// writes render without it, because their detail is the requested change and
+// carries no resolved credential.
+func assetLines(detail AssetDetail, withPassword bool) []string {
 	host := detail.Host
 	if detail.Port > 0 {
 		host = fmt.Sprintf("%s:%d", detail.Host, detail.Port)
@@ -255,12 +278,17 @@ func assetLines(detail AssetDetail) []string {
 		"kind: " + detail.Kind,
 		"host: " + host,
 		"username: " + detail.Username,
-		"tags: " + strings.Join(detail.Tags, ", "),
-		"terminal_mode: " + nonEmpty(detail.TerminalMode, "auto"),
-		"encoding: " + detail.Encoding,
-		"auth_kind: " + detail.AuthKind,
-		"credential: " + setOrNot(detail.CredentialSet),
 	}
+	if withPassword {
+		lines = append(lines, passwordLine(detail.Password, detail.PasswordNote))
+	}
+	lines = append(lines,
+		"tags: "+strings.Join(detail.Tags, ", "),
+		"terminal_mode: "+nonEmpty(detail.TerminalMode, "auto"),
+		"encoding: "+detail.Encoding,
+		"auth_kind: "+detail.AuthKind,
+		"credential: "+setOrNot(detail.CredentialSet),
+	)
 	if detail.Builtin {
 		lines = append(lines, "builtin: true")
 	}
@@ -268,6 +296,19 @@ func assetLines(detail AssetDetail) []string {
 		lines = append(lines, fmt.Sprintf("version: %d", detail.Version))
 	}
 	return lines
+}
+
+// passwordLine is the credential line of one asset: the saved password exactly
+// as it is stored, so either reader can use it verbatim, or the reason there is
+// none to read.
+func passwordLine(password, note string) string {
+	switch {
+	case password != "":
+		return "password: " + password
+	case note != "":
+		return "password: <unavailable: " + note + ">"
+	}
+	return "password: none"
 }
 
 // assetDiffLines renders the fields compared on a confirmation card. A changed

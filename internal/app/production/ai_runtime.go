@@ -143,12 +143,8 @@ func productionScopeValidatorWith(sessions *session.Manager, storage *store.Stor
 }
 
 // aiRunAssetResolver resolves the real asset identity of the tool awaiting
-// confirmation from server-side state: a database tool binds the scope
-// connection's live DB asset (never the tunnel viaAssetId), while any other
-// tool binds the session's connected asset — even when one conversation scope
-// mixes both, so pending evidence and the resume comparison match the actual
-// call. An unresolvable session or connection resolves to empty, which keeps
-// asset evidence unknown and confirmations fail-closed.
+// confirmation when only the scope is known. Calls with explicit targets use
+// aiRunRequestAssetResolver so the same target is checked again on resume.
 func aiRunAssetResolver(services *ProductionServices) func(context.Context, string, string) (string, error) {
 	return func(ctx context.Context, runID, tool string) (string, error) {
 		return aiRunRequestAssetResolver(services)(ctx, runID, tool, nil)
@@ -187,6 +183,15 @@ func aiRequestAsset(ctx context.Context, services *ProductionServices, scope too
 		if err := json.Unmarshal(parameters, &target); err != nil {
 			return "", err
 		}
+	}
+	if tool == "asset_update" {
+		// The console can edit an offline asset. Verify the owner's live row
+		// independently of any connected terminal.
+		if !scope.Console() || target.AssetID == "" {
+			return "", nil
+		}
+		asset, err := services.Store.AssetGetLive(ctx, target.AssetID)
+		return asset.ID, err
 	}
 	if tool == "terminal_create" && target.AssetID != "" {
 		if err := productionScopeValidator(services).validateScopeAsset(ctx, target.AssetID); err != nil {
@@ -861,7 +866,7 @@ func composeAIRuntime(ctx context.Context, services *ProductionServices) error {
 	}
 
 	toolsDeps := tools.WithSession(tools.Dependencies{LocalHistory: services.desktop}, services.Sessions)
-	toolsDeps = tools.WithStore(toolsDeps, services.Store, services.Database)
+	toolsDeps = tools.WithStore(toolsDeps, services.Store, services.Database, assetCredentialSecrets(services))
 	toolsDeps.BackupBeforeOverwrite = func(ctx context.Context, scope tools.Scope) bool {
 		return sessionAssetBackupBeforeOverwrite(ctx, services.Sessions, services.Store, scope.SessionID)
 	}
@@ -897,7 +902,7 @@ func composeAIRuntime(ctx context.Context, services *ProductionServices) error {
 	}
 	// Console-only asset tools run under the conversation owner like every other
 	// tool; the durable adapter waits for a Persistent terminal up to the per-user cap.
-	toolsDeps.Assets = tools.NewStoreAssetAdmin(services.Store, aiAssetInventoryChanged(services))
+	toolsDeps.Assets = tools.NewStoreAssetAdmin(services.Store, assetCredentialSecrets(services), aiAssetInventoryChanged(services))
 	if durable := newAIDurableTerminals(services); durable != nil {
 		toolsDeps.DurableTerminals = durable
 	}
