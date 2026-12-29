@@ -106,6 +106,7 @@ func projectModelResultJSON(content, toolName string) (string, bool) {
 		view.ModelText = *modelText
 	}
 	delete(envelope, "modelText")
+	delete(envelope, "assetLinks")
 	view.Text = projectModelResult(view)
 	encodedText, err := json.Marshal(view.Text)
 	if err != nil {

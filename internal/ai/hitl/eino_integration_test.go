@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hello-CTF/NexTerm/internal/ai/pirunner"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
@@ -45,7 +46,7 @@ type integrationArgs struct {
 	Value string `json:"value" jsonschema:"required"`
 }
 
-func TestEinoCheckpointInterruptResumeIntegration(t *testing.T) {
+func TestPiCheckpointInterruptResumeIntegration(t *testing.T) {
 	var executions atomic.Int64
 	confirmationTool, err := utils.InferTool("confirm_change", "Confirm a change", func(ctx context.Context, _ integrationArgs) (string, error) {
 		if interrupted, _, state := tool.GetInterruptState[string](ctx); interrupted {
@@ -65,7 +66,7 @@ func TestEinoCheckpointInterruptResumeIntegration(t *testing.T) {
 		schema.AssistantMessage("", []schema.ToolCall{{ID: "call-one", Type: "function", Function: schema.FunctionCall{Name: "confirm_change", Arguments: `{"value":"deploy"}`}}}),
 		schema.AssistantMessage("finished", nil),
 	}}
-	chatAgent, err := adk.NewChatModelAgent(context.Background(), &adk.ChatModelAgentConfig{
+	chatAgent, err := pirunner.New(context.Background(), &adk.ChatModelAgentConfig{
 		Name: "hitl-test", Description: "HITL integration test", Instruction: "Use the tool", Model: chatModel, MaxIterations: 3,
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: []tool.BaseTool{confirmationTool}, ExecuteSequentially: true}},
 	})
@@ -101,7 +102,7 @@ func TestEinoCheckpointInterruptResumeIntegration(t *testing.T) {
 		}
 	}
 	if interruptContext == nil {
-		t.Fatal("Eino did not emit a root interrupt")
+		t.Fatal("Pi did not emit a root interrupt")
 	}
 	request, err := manager.Interrupt(context.Background(), interruptContext, InterruptInput{
 		RunID: "run", CheckpointID: "checkpoint", CallID: "call-one", Tool: "confirm_change", Kind: KindConfirm,

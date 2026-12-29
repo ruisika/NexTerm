@@ -385,6 +385,26 @@ describe("credential overlay dock collapses after selection", () => {
     return useUi.getState().workspaces.flatMap((w) => w.panes.flatMap((p) => p.tabs));
   }
 
+  it("opens the selected asset login on a phone, then clears that selection when opening the credential", async () => {
+    setViewportWidth(375);
+    mocks.listCredentials.mockResolvedValue([{ ...CREDENTIALS[0], accounts: [
+      { id: "a1", name: "Office", kind: "ssh", host: "office.example", port: 22, username: "ops" },
+    ] }]);
+    mounted = mountWithClient(createElement(CredentialsSidebar));
+    const button = (label: string) => [...mounted!.container.querySelectorAll("button")].find((el) => el.textContent?.includes(label));
+    await waitFor(() => expect(button("Asset logins")).toBeDefined());
+    click(button("Asset logins")!);
+    click(button("Office")!);
+    const tab = () => allTabs().find((t) => t.kind === "credentials");
+    expect(tab()).toMatchObject({ credId: "c1", credentialAssetId: "a1" });
+    expect(useUi.getState().leftOpen).toBe(false);
+    act(() => useUi.getState().setLeftOpen(true));
+    click(button("All")!);
+    click(button("db-prod")!);
+    expect(tab()?.credentialAssetId).toBeUndefined();
+    expect(tab()?.credId).toBe("c1");
+  });
+
   it("clicking a credential row at a viewport width of ≤820px collapses the left dock and opens details", async () => {
     setViewportWidth(320);
     mounted = mountWithClient(createElement(CredentialsSidebar));

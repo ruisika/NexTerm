@@ -298,7 +298,7 @@ export const SETTINGS_ITEMS: readonly SettingsItem[] = [
     section: DESKTOP ? "settings-ai-run" : "settings-account",
     label: t("MCP server"),
     description: DESKTOP ? t("Let MCP clients such as Claude Code use the AI assistant's tools on this computer") : t("Let MCP clients such as Claude Code use the AI assistant's tools as your account"),
-    keywords: ["mcp", "claude", "cursor", "model context protocol", "token", t("MCP server"), t("Tokens")],
+    keywords: ["mcp", "codex", "claude", "cursor", "model context protocol", "token", t("MCP server"), t("Tokens")],
     available: () => reportedVisible("mcp-server"),
   },
   {

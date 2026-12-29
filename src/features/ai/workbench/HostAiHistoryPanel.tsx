@@ -81,7 +81,7 @@ export function HostAiHistoryPanel({ visible, assetId }: { visible: boolean; ass
           />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <ConversationPane summary={selection.summary} hostLabel={hostName} record={selection.record} onDeleted={selection.deleted} />
+          <ConversationPane visible={visible} summary={selection.summary} hostLabel={hostName} record={selection.record} onDeleted={selection.deleted} />
         </div>
       </div>
       {archiveOpen ? (

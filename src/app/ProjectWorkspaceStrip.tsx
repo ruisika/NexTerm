@@ -15,6 +15,7 @@ import {
   type Workspace,
 } from "./store";
 import { useWorkspaceAttention } from "./sessionAwarenessStore";
+import { WorkspaceCloseButton } from "./WorkspaceCloseButton";
 import { TabAttentionBadge } from "./workspace/tabStrip";
 import { createDragSession, useDragSession } from "./workspace/tabDrag";
 import { useShowWorkspaceTabBar } from "./preferences";
@@ -160,33 +161,36 @@ function WorkspaceStripTab({
   };
   return (
     <>
-      <button
-        type="button"
-        role="tab"
-        data-project-workspace-id={workspace.id}
-        aria-selected={selected}
-        tabIndex={selected ? 0 : -1}
-        draggable={draggable}
-        className={`nx-tab ${selected ? "is-active" : ""}${dropEdge ? ` nx-drop-${dropEdge}` : ""}${dragging ? " nx-drag-source" : ""}`}
-        title={[statusLabel, pathNote, attention?.label, t("{tabCount} tabs", { tabCount })].filter(Boolean).join(" · ")}
-        onContextMenu={onContextMenu}
-        {...handlers}
-      >
-        <Icon size={13} />
-        <span className="truncate">{workspace.title}</span>
-        <TabAttentionBadge badge={attention} />
-        {statusLabel && (
-          <span
-            role="img"
-            aria-label={statusLabel}
-            title={statusLabel}
-            data-status={status}
-            className={`nx-ws-status ${status === "connected" ? "is-ok" : status === "failed" ? "is-bad" : "is-warn"}`}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-current" />
-          </span>
-        )}
-      </button>
+      <div className={`nx-tab nx-ws-tab${selected ? " is-active" : ""}`}>
+        <button
+          type="button"
+          role="tab"
+          data-project-workspace-id={workspace.id}
+          aria-selected={selected}
+          tabIndex={selected ? 0 : -1}
+          draggable={draggable}
+          className={`nx-ws-select${dropEdge ? ` nx-drop-${dropEdge}` : ""}${dragging ? " nx-drag-source" : ""}`}
+          title={[statusLabel, pathNote, attention?.label, t("{tabCount} tabs", { tabCount })].filter(Boolean).join(" · ")}
+          onContextMenu={onContextMenu}
+          {...handlers}
+        >
+          <Icon size={13} />
+          <span className="truncate">{workspace.title}</span>
+          <TabAttentionBadge badge={attention} />
+          {statusLabel && (
+            <span
+              role="img"
+              aria-label={statusLabel}
+              title={statusLabel}
+              data-status={status}
+              className={`nx-ws-status ${status === "connected" ? "is-ok" : status === "failed" ? "is-bad" : "is-warn"}`}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-current" />
+            </span>
+          )}
+        </button>
+        <WorkspaceCloseButton workspace={workspace} tabIndex={selected ? 0 : -1} />
+      </div>
       <ContextMenu state={menu} onClose={() => setMenu(null)} />
     </>
   );

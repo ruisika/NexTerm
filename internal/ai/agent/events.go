@@ -36,6 +36,7 @@ type Event struct {
 	Preview      *tools.Preview
 	Question     *tools.Question
 	Terminal     *tools.CreatedTerminal
+	AssetIDs     []string
 	Commands     []string
 	RulePattern  string
 	// SessionScope describes what a session approval covers; empty hides the option.
@@ -100,6 +101,9 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		payload["truncated"], payload["exitCode"], payload["panic"] = e.Truncated, e.ExitCode, e.Panic
 		if e.Terminal != nil {
 			payload["terminal"] = e.Terminal
+		}
+		if len(e.AssetIDs) > 0 {
+			payload["assetIds"] = e.AssetIDs
 		}
 	case "confirmRequired":
 		payload["id"], payload["tool"], payload["args"], payload["risk"] = e.ID, e.Tool, rawObject(e.Args), e.Risk

@@ -814,6 +814,27 @@ describe("App workspace actions", () => {
 });
 
 describe("App workspace scope", () => {
+  it("closes the current empty workspace from the header without opening the switcher", async () => {
+    useUi.setState({
+      sessions: [sessionOf("s1")],
+      workspaces: [workspaceOf("s1"), { ...workspaceOf(), id: "ws-2", title: "second", closable: false }],
+      activeWorkspaceId: "ws",
+    });
+    mounted = mountApp();
+    await flush();
+
+    const close = mounted.container.querySelector<HTMLButtonElement>('.nx-app-header button[aria-label="Close workspace workspace"]');
+    if (!close) throw new Error("Header workspace close action not found");
+    expect(close.style.getPropertyValue("--wails-draggable")).toBe("no-drag");
+    click(close);
+    await flush();
+
+    expect(useUi.getState().workspaces.map((workspace) => workspace.id)).toEqual(["ws-2"]);
+    expect(useUi.getState().activeWorkspaceId).toBe("ws-2");
+    expect(mounted.container.querySelector('[role="menu"]')).toBeNull();
+    expect(mounted.container.querySelector('button[aria-label="Close workspace second"]')).toBeNull();
+  });
+
   it("closes a workspace from its row and offers a bulk close action", async () => {
     useUi.setState({
       sessions: [sessionOf("s1")],
@@ -830,7 +851,7 @@ describe("App workspace scope", () => {
     expect(text).toContain("Close all workspaces");
     expect(text).not.toContain("End all terminal processes");
     expect(text).not.toContain("New workspace");
-    const rowClose = mounted.container.querySelector<HTMLButtonElement>('button[aria-label="Close workspace workspace"]');
+    const rowClose = mounted.container.querySelector<HTMLButtonElement>('[role="menu"] button[aria-label="Close workspace workspace"]');
     if (!rowClose) throw new Error("Workspace row close action not found");
     click(rowClose);
     await flush();

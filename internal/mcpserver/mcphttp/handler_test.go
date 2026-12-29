@@ -26,10 +26,13 @@ type accountHandler struct {
 
 // accountTokens maps each secret to its token; "blocked" is a valid secret whose account may not use it.
 var accountTokens = map[string]mcpserver.Token{
-	"nxm_a1": {ID: "a1", OwnerID: "alice", Name: "a1", Scope: mcpserver.ScopeOperate},
-	"nxm_a2": {ID: "a2", OwnerID: "alice", Name: "a2", Scope: mcpserver.ScopeOperate},
-	"nxm_a3": {ID: "a3", OwnerID: "alice", Name: "a3", Scope: mcpserver.ScopeOperate},
-	"nxm_b1": {ID: "b1", OwnerID: "bob", Name: "b1", Scope: mcpserver.ScopeOperate},
+	"nxm_a1":      {ID: "a1", OwnerID: "alice", Name: "a1", Scope: mcpserver.ScopeOperate},
+	"nxm_a2":      {ID: "a2", OwnerID: "alice", Name: "a2", Scope: mcpserver.ScopeOperate},
+	"nxm_a3":      {ID: "a3", OwnerID: "alice", Name: "a3", Scope: mcpserver.ScopeOperate},
+	"nxm_b1":      {ID: "b1", OwnerID: "bob", Name: "b1", Scope: mcpserver.ScopeOperate},
+	"nxh_list":    {ID: "a4", OwnerID: "alice", Name: "list", Scope: mcpserver.ScopeOperate, Hosts: &mcpserver.HostAccess{AssetIDs: []string{"ssh"}}},
+	"nxh_exec":    {ID: "a5", OwnerID: "alice", Name: "exec", Scope: mcpserver.ScopeOperate, Hosts: &mcpserver.HostAccess{AssetIDs: []string{"ssh"}, Exec: true}},
+	"nxh_changed": {ID: "a1", OwnerID: "alice", Name: "a1", Scope: mcpserver.ScopeOperate, Hosts: &mcpserver.HostAccess{AssetIDs: []string{"ssh"}}},
 }
 
 func newAccountHandler(t *testing.T, loopbackOrigins bool) *accountHandler {
@@ -90,8 +93,10 @@ func (h *accountHandler) initialize(t *testing.T, host, secret string, body []by
 
 func (h *accountHandler) sessions() int {
 	count := 0
-	for range h.handler.mcp.Sessions() {
-		count++
+	for _, server := range h.handler.servers {
+		for range server.Sessions() {
+			count++
+		}
 	}
 	return count
 }
@@ -178,19 +183,43 @@ func TestHandlerLimitsTheCallsOfAnAccount(t *testing.T) {
 
 func TestHandlerClosesSessionsThatNeverCalledATool(t *testing.T) {
 	h := newAccountHandler(t, false)
-	alice := connect(t, h.http.URL, "nxm_a1")
+	alice := connect(t, h.http.URL, "nxh_list")
 	defer alice.Close()
-	aliceOther := connect(t, h.http.URL, "nxm_a2")
+	aliceOther := connect(t, h.http.URL, "nxh_exec")
 	defer aliceOther.Close()
 	bob := connect(t, h.http.URL, "nxm_b1")
 	defer bob.Close()
 	waitFor(t, "three sessions", func() bool { return h.sessions() == 3 })
 
-	h.handler.CloseToken("a2")
+	h.handler.CloseToken("a5")
 	waitFor(t, "the revoked token's session to close", func() bool { return h.sessions() == 2 })
 	h.handler.CloseOwner("alice")
 	waitFor(t, "the blocked account's session to close", func() bool { return h.sessions() == 1 })
 	if _, err := bob.ListTools(context.Background(), nil); err != nil {
 		t.Fatalf("another account's session = %v", err)
+	}
+}
+
+func TestHandlerRechecksCatalogOnEveryRequest(t *testing.T) {
+	h := newAccountHandler(t, false)
+	session := connect(t, h.http.URL, "nxm_a1")
+	defer session.Close()
+	// The authenticated token ID is unchanged, but the current grant no longer includes the original catalog.
+	request, err := http.NewRequest(http.MethodPost, h.http.URL, strings.NewReader(`{"jsonrpc":"2.0","id":8,"method":"tools/list","params":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Mcp-Session-Id", session.ID())
+	request.Header.Set("Mcp-Protocol-Version", session.InitializeResult().ProtocolVersion)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Authorization", "Bearer nxh_changed")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("old catalog session returned HTTP %d", response.StatusCode)
 	}
 }

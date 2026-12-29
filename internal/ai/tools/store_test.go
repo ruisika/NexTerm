@@ -13,7 +13,7 @@ func TestStoreAdapterWritesAudits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
-	deps := WithStore(Dependencies{}, storage, nil)
+	deps := WithStore(Dependencies{}, storage, nil, nil)
 	if err := deps.Audit(context.Background(), AuditEntry{SessionID: "s", Kind: "exec", Payload: map[string]any{"tool": "read_file"}, ExitCode: 0, DurationMS: 5}); err != nil {
 		t.Fatal(err)
 	}

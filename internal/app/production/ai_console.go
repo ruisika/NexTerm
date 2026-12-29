@@ -101,3 +101,14 @@ func aiAssetInventoryChanged(services *ProductionServices) func(context.Context)
 		_ = ipc.Emit(ctx, services.Events, ipc.TopicInventoryChanged, ipc.InventoryChangedEvent{Source: "ai"})
 	}
 }
+
+// assetCredentialSecrets is the vault seam of the asset tools: list_assets and
+// asset_get hand the model the saved login password, which only a live vault
+// can decrypt. Without one the tools report a referenced credential as
+// unreadable instead of as no password.
+func assetCredentialSecrets(services *ProductionServices) tools.CredentialSecrets {
+	if services.Vault == nil {
+		return nil
+	}
+	return services.Vault
+}

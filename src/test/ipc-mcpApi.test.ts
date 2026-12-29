@@ -39,6 +39,12 @@ describe("mcpApi", () => {
     ]);
   });
 
+  it("sends the selected SSH hosts and capabilities on creation", async () => {
+    const hosts = { assetIds: ["lab"], exec: true, autoConnect: false };
+    await mcpApi.createToken("codex", "operate", undefined, hosts);
+    expect(mocks.call).toHaveBeenCalledWith("mcp_token_create", { name: "codex", scope: "hosts:operate", hosts });
+  });
+
   it("does not let the caller's config object be mutated by the request", async () => {
     const config = { enabled: false, address: "0.0.0.0", port: 1 } as unknown as McpServerConfig;
     await mcpApi.set(config);

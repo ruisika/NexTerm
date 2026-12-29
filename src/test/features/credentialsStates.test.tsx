@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
-import { click, clickButton, flushUntil, mount, setInputValue, type MountedView } from "./reactTestUtils";
+import { click, clickButton, deferred, flushUntil, mount, setInputValue, type MountedView } from "./reactTestUtils";
 
 const mocks = vi.hoisted(() => ({
   vaultStatus: vi.fn(),
   listCredentials: vi.fn(),
+  revealCredential: vi.fn(),
   assetList: vi.fn(),
   setCredential: vi.fn(),
   updateCredential: vi.fn(),
@@ -25,7 +26,7 @@ vi.mock("../../ipc/commands", async (importOriginal) => {
       setCredential: mocks.setCredential,
       lock: vi.fn(),
       unlock: mocks.unlock,
-      revealCredential: vi.fn(),
+      revealCredential: mocks.revealCredential,
       updateCredential: mocks.updateCredential,
       deleteCredential: vi.fn(),
     },
@@ -193,6 +194,99 @@ describe("CredentialsPanel states", () => {
     mounted = withClient(createElement(CredentialsPanel, { credId: undefined }));
     await flushUntil(() => !!mounted!.container.querySelector('[role="status"]'));
     expect(mounted!.container.querySelector('[role="status"]')?.textContent).toContain("Loading credentials");
+  });
+});
+
+describe("Asset logins", () => {
+  const status = { initialized: true, mode: "master", unlocked: true };
+  const shared = {
+    ...UNUSED_CRED,
+    accounts: [
+      { id: "a1", name: "Gateway", kind: "ssh", username: "operator", host: "edge.example", port: 2222 },
+      { id: "a2", name: "Reports", kind: "mysql", username: "analyst", host: "2001:db8::1", port: 3306 },
+    ],
+  };
+  const secret = { kind: "password", value: "test-only-value" };
+  let client: QueryClient;
+  beforeEach(() => {
+    client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    client.setQueryData(["vault-status"], status);
+    client.setQueryData(["credentials"], [shared]);
+    mocks.revealCredential.mockResolvedValue(secret);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function panel(accountId: string, visible = true) {
+    return createElement(QueryClientProvider, { client },
+      createElement(CredentialsPanel, { credId: shared.id, accountId, visible }));
+  }
+
+  it("finds each asset by name, host or login without revealing a shared password", async () => {
+    mounted = mount(createElement(QueryClientProvider, { client }, createElement(CredentialsSidebar)));
+    const chip = [...mounted.container.querySelectorAll("button")].find((el) => el.textContent?.includes("Asset logins"));
+    click(chip!);
+    const search = mounted.container.querySelector<HTMLInputElement>('input[aria-label="Search asset names, addresses or users"]')!;
+    expect(text()).toContain("operator@edge.example:2222");
+    expect(text()).toContain("analyst@[2001:db8::1]:3306");
+    for (const term of ["gateWAY", "edge.example", "OPERATOR"]) {
+      setInputValue(search, term);
+      expect(text()).toContain("Gateway");
+      expect(text()).not.toContain("Reports");
+    }
+    client.setQueryData(["vault-status"], { ...status, unlocked: false });
+    await flushUntil(() => text().includes("The credential vault is locked"));
+    expect(mounted.container.querySelector<HTMLInputElement>('input[aria-label="Search credentials"]')?.value).toBe("");
+    expect(text()).not.toContain("operator");
+    expect(mocks.revealCredential).not.toHaveBeenCalled();
+  });
+
+  it("shows a single login read-only and masks its password after 15 seconds", async () => {
+    vi.useFakeTimers();
+    mounted = mount(panel("a2"));
+    expect(text()).toContain("analyst");
+    expect(text()).toContain("[2001:db8::1]:3306");
+    expect(text()).not.toContain("operator");
+    expect(mounted.container.querySelector("input")).toBeNull();
+    expect(mocks.revealCredential).not.toHaveBeenCalled();
+    clickButton(mounted.container, "Show");
+    await flushUntil(() => text().includes(secret.value));
+    expect(mocks.revealCredential).toHaveBeenCalledWith(shared.id);
+    expect(JSON.stringify(client.getQueryData(["credentials"]))).not.toContain(secret.value);
+    act(() => { vi.advanceTimersByTime(15_000); });
+    expect(text()).not.toContain(secret.value);
+  });
+
+  it("discards a late reveal after switching assets and hides the password on tab change or vault lock", async () => {
+    const pending = deferred<typeof secret>();
+    mocks.revealCredential.mockReturnValueOnce(pending.promise);
+    mounted = mount(panel("a1"));
+    clickButton(mounted.container, "Show");
+    act(() => mounted!.root.render(panel("a2")));
+    await act(async () => pending.resolve(secret));
+    expect(text()).not.toContain(secret.value);
+    clickButton(mounted.container, "Show");
+    await flushUntil(() => text().includes(secret.value));
+    act(() => mounted!.root.render(panel("a2", false)));
+    act(() => mounted!.root.render(panel("a2")));
+    expect(text()).not.toContain(secret.value);
+    clickButton(mounted.container, "Show");
+    await flushUntil(() => text().includes(secret.value));
+    client.setQueryData(["vault-status"], { ...status, unlocked: false });
+    await flushUntil(() => text().includes("Credential vault locked"));
+    expect(text()).not.toContain(secret.value);
+    expect(text()).not.toContain("analyst");
+  });
+
+  it("does not show the old password when the asset changes its credential", async () => {
+    mounted = mount(panel("a1"));
+    clickButton(mounted.container, "Show");
+    await flushUntil(() => text().includes(secret.value));
+    client.setQueryData(["credentials"], [{ ...shared, accounts: [shared.accounts[1]] }]);
+    await flushUntil(() => text().includes("refresh and try again"));
+    expect(text()).not.toContain(secret.value);
+    expect(text()).not.toContain("Show");
   });
 });
 

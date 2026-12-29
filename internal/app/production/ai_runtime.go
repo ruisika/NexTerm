@@ -866,7 +866,7 @@ func composeAIRuntime(ctx context.Context, services *ProductionServices) error {
 	}
 
 	toolsDeps := tools.WithSession(tools.Dependencies{LocalHistory: services.desktop}, services.Sessions)
-	toolsDeps = tools.WithStore(toolsDeps, services.Store, services.Database)
+	toolsDeps = tools.WithStore(toolsDeps, services.Store, services.Database, assetCredentialSecrets(services))
 	toolsDeps.BackupBeforeOverwrite = func(ctx context.Context, scope tools.Scope) bool {
 		return sessionAssetBackupBeforeOverwrite(ctx, services.Sessions, services.Store, scope.SessionID)
 	}
@@ -902,7 +902,7 @@ func composeAIRuntime(ctx context.Context, services *ProductionServices) error {
 	}
 	// Console-only asset tools run under the conversation owner like every other
 	// tool; the durable adapter waits for a Persistent terminal up to the per-user cap.
-	toolsDeps.Assets = tools.NewStoreAssetAdmin(services.Store, aiAssetInventoryChanged(services))
+	toolsDeps.Assets = tools.NewStoreAssetAdmin(services.Store, assetCredentialSecrets(services), aiAssetInventoryChanged(services))
 	if durable := newAIDurableTerminals(services); durable != nil {
 		toolsDeps.DurableTerminals = durable
 	}

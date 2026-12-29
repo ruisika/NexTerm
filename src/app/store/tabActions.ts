@@ -313,23 +313,24 @@ export function openCredentialsSidebar() {
   useUi.getState().setLeftOpen(true);
 }
 
-export function openCredentialsTab(credId?: string) {
+export function openCredentialsTab(credId?: string, credentialAssetId?: string) {
   hideMobileHome();
   useUi.getState().addTab({
     id: "tab-credentials",
     kind: "credentials",
     title: tr("Credentials"),
     ...(credId !== undefined ? { credId } : {}),
+    credentialAssetId,
     closable: true,
   });
 }
 
-export function useCredentialsTabId(): string | undefined {
+export function useCredentialsTab(): AppTab | undefined {
   return useUi((s) => {
     for (const w of s.workspaces) {
       for (const p of w.panes) {
         const t = p.tabs.find((x) => x.id === "tab-credentials");
-        if (t) return t.credId;
+        if (t) return t;
       }
     }
     return undefined;

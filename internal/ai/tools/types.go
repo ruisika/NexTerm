@@ -175,6 +175,7 @@ type Output struct {
 	Plan        string           `json:"plan,omitempty"`
 	Question    *Question        `json:"question,omitempty"`
 	Terminal    *CreatedTerminal `json:"terminal,omitempty"`
+	AssetLinks  []AssetLink      `json:"assetLinks,omitempty"`
 	// CreatedTab carries the created tab's identity for the durable outcome
 	// record on both foreground and background creates; the public Terminal
 	// field stays foreground-only, so the background display semantics are
@@ -339,6 +340,13 @@ type Asset struct {
 	Host     string
 	Username string
 	Tags     string
+	// Password is the saved login password of the asset, read from the
+	// referenced vault credential or the inline password option; it is empty
+	// when the asset authenticates with a key or the SSH agent, or has no
+	// credential at all. PasswordNote says why a referenced credential could
+	// not be read.
+	Password     string
+	PasswordNote string
 }
 
 type AuditEntry struct {

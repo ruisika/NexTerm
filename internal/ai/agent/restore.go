@@ -399,7 +399,7 @@ func (r *Runner) restoreJob(ctx context.Context, jobID string, factory StreamFac
 	recovered := r.recoveredUsage(context.Background(), jobID)
 	// The checkpoint holds the run's messages, so resuming needs only the
 	// agent, its tools and permission, never input assembly or a summary.
-	if err := r.setupEino(current, false); err != nil {
+	if err := r.setupPi(current, false); err != nil {
 		r.mu.Lock()
 		if r.jobs[jobID] == current {
 			delete(r.jobs, jobID)
@@ -412,7 +412,7 @@ func (r *Runner) restoreJob(ctx context.Context, jobID string, factory StreamFac
 		r.wg.Done()
 		return nil, &restoreSetupError{err: err}
 	}
-	current.eino.addUsage(recovered)
+	current.pi.addUsage(recovered)
 	go r.watchHITL(current)
 	return current, nil
 }

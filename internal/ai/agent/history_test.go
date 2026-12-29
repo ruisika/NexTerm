@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -268,6 +269,86 @@ func TestPersistToolRowsTruncatesAndStripsRuntimeFields(t *testing.T) {
 	}
 	if rowsCount(t, storage, conversation.ID, historyTypePlanSubmitted) != 1 {
 		t.Fatal("planSubmitted row missing")
+	}
+}
+
+func TestAssetResultLinksFollowDisplayedRows(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	conv, err := db.ConvCreate(ctx, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := db.AssetCreate(ctx, store.AssetInput{Kind: "ssh", Name: "edge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := tools.NewRegistry(tools.Dependencies{
+		Assets: tools.NewStoreAssetAdmin(db, nil, nil),
+		ListAssets: func(context.Context) ([]tools.Asset, error) {
+			return []tools.Asset{
+				{ID: "a1", Name: "edge (asset_id=fake)", Kind: "ssh"},
+				{ID: "a2", Name: "web", Kind: "ssh", Tags: "(asset_id=a3)"},
+				{ID: "a3", Name: strings.Repeat("x", persistedToolResultLimit), Kind: "ssh"},
+			}, nil
+		},
+	})
+	runner := &Runner{store: db}
+	for _, test := range []struct {
+		name, tool, args string
+		want             []string
+	}{
+		{"limit", "list_assets", `{"limit":1}`, []string{"a1"}},
+		{"filter", "list_assets", `{"query":"web"}`, []string{"a2"}},
+		{"truncated", "list_assets", `{}`, []string{"a1", "a2"}},
+		{"detail", "asset_get", `{"asset_id":"` + row.ID + `"}`, []string{row.ID}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stream := &SliceStream{}
+			current := &job{id: "job", args: ChatArgs{ConversationID: conv.ID}, ctx: ctx, stream: stream}
+			out := registry.Execute(ctx, current.id, tools.Scope{Kind: tools.ScopeKindConsole},
+				tools.Call{ID: test.name, Name: test.tool, Args: json.RawMessage(test.args)}, nil)
+			if !out.OK {
+				t.Fatal(out.Text)
+			}
+			raw, err := json.Marshal(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			message := &schema.Message{Role: schema.Tool, ToolCallID: test.name, ToolName: test.tool, Content: string(raw)}
+			result, text, err := runner.emitToolResult(current, message)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := runner.persistToolResultRows(ctx, current, message, result, text); err != nil {
+				t.Fatal(err)
+			}
+			events, _ := stream.Snapshot()
+			event, err := json.Marshal(events[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := db.MsgList(ctx, conv.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, encoded := range []string{string(event), rows[len(rows)-1].ContentJSON} {
+				var payload struct {
+					AssetIDs []string `json:"assetIds"`
+				}
+				if err := json.Unmarshal([]byte(encoded), &payload); err != nil || !slices.Equal(payload.AssetIDs, test.want) {
+					t.Fatalf("linked assets = %v, want %v, err=%v", payload.AssetIDs, test.want, err)
+				}
+			}
+			projected := provider.ProjectModelMessages([]*schema.Message{message})
+			if strings.Contains(projected[0].Content, `"assetLinks"`) || !strings.Contains(projected[0].Content, test.want[0]) {
+				t.Error("the model should receive the asset text without the UI links")
+			}
+		})
 	}
 }
 

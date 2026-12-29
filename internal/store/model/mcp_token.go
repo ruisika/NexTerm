@@ -10,6 +10,7 @@ type MCPToken struct {
 	Name          string  `gorm:"size:191;column:name;not null" json:"name"`
 	NameKey       string  `gorm:"size:64;column:name_key;not null;uniqueIndex:idx_mcp_token_owner_name,priority:2" json:"-"`
 	Scope         string  `gorm:"size:32;column:scope;not null" json:"scope"`
+	HostsJSON     *string `gorm:"column:hosts_json" json:"-"`
 	Hash          string  `gorm:"size:64;column:hash;not null;uniqueIndex:idx_mcp_token_hash" json:"-"`
 	PreviousHash  string  `gorm:"size:64;column:previous_hash;not null;default:'';index:idx_mcp_token_previous_hash" json:"-"`
 	PreviousUntil int64   `gorm:"column:previous_until;not null;default:0" json:"previousUntil"`

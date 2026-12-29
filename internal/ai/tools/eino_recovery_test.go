@@ -9,6 +9,7 @@ import (
 
 	"github.com/Hello-CTF/NexTerm/internal/ai/guard"
 	"github.com/Hello-CTF/NexTerm/internal/ai/hitl"
+	"github.com/Hello-CTF/NexTerm/internal/ai/pirunner"
 	"github.com/Hello-CTF/NexTerm/internal/execbatch"
 	"github.com/Hello-CTF/NexTerm/internal/outcome"
 	"github.com/cloudwego/eino/adk"
@@ -67,12 +68,12 @@ func (m *recoveryModel) Stream(context.Context, []*schema.Message, ...model.Opti
 	return schema.StreamReaderFromArray([]*schema.Message{m.next()}), nil
 }
 
-// TestEinoHITLOutcomeProductionResumeWithoutEnvironmentNamesRejected pins the
+// TestPiHITLOutcomeProductionResumeWithoutEnvironmentNamesRejected pins the
 // fail-closed contract: a production resume whose confirmations omit the typed
 // environment names executes nothing, the rejection is recorded, and the
 // consumed request still cannot be replayed. The typed-name success path is
 // covered end to end by the agent-level production exec regressions.
-func TestEinoHITLOutcomeProductionResumeWithoutEnvironmentNamesRejected(t *testing.T) {
+func TestPiHITLOutcomeProductionResumeWithoutEnvironmentNamesRejected(t *testing.T) {
 	const arguments = `{"commands":["echo one"],"asset_ids":["asset-prod"]}`
 	transport := successfulBatchTransport()
 	service := batchToolService(map[string]execbatch.Target{"session-prod": batchTarget(transport, "asset-prod", "production")}, &batchAuditRecorder{})
@@ -97,7 +98,7 @@ func TestEinoHITLOutcomeProductionResumeWithoutEnvironmentNamesRejected(t *testi
 		schema.AssistantMessage("", []schema.ToolCall{{ID: "call-exec", Type: "function", Function: schema.FunctionCall{Name: "exec_commands", Arguments: arguments}}}),
 		schema.AssistantMessage("finished", nil),
 	}}
-	chatAgent, err := adk.NewChatModelAgent(context.Background(), &adk.ChatModelAgentConfig{
+	chatAgent, err := pirunner.New(context.Background(), &adk.ChatModelAgentConfig{
 		Name: "recovery", Description: "recovery", Instruction: "Use the tool", Model: chatModel, MaxIterations: 3,
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: available, ExecuteSequentially: true}},
 	})

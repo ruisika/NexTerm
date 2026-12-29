@@ -30,6 +30,7 @@ What NexTerm does, where to set it up and what the limits are, by area. The imag
 
 - **AI workbench**: the global "AI workbench" shows conversations across all hosts and can hold several assistants; an assistant keeps running when you switch workspaces.
 - **Tools and confirmation**: 20+ tools for commands, files, Docker and terminal output. Writes show the command or diff before they run; plan mode, per-host and per-path grants, scheduled tasks and long-term memory are available.
+- A `list_assets` or `asset_get` result carries the current username and the saved login password in the result itself (an asset that logs in with a key or the SSH agent has none; a locked credential vault reports the credential as unreadable), so neither the assistant nor the user has to open **Show password**. MCP clients that call these tools receive the same result, and it is kept in the conversation record.
 - **Permission modes**: read-only, read-write, auto-run and full access. Full access runs everything except forbidden operations, but interception-rule hits still ask, production hosts are treated as auto-run, and scheduled tasks never use it.
 - **Steps per answer**: the limit is adjustable in settings (default 999); reaching it pauses the answer with a Continue option. The limit and the run evidence switch sync with the account.
 - **Models**: any OpenAI-compatible API, with DeepSeek, Kimi, GLM and Ollama presets, and Claude models through the Anthropic Messages API.
@@ -66,7 +67,22 @@ External MCP clients such as Claude Code can use the assistant's tools for termi
   claude mcp add --transport http nexterm http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token>"
   ```
 
-See [Security](security.en.md#mcp-server) for token handling.
+### Using Codex with selected SSH hosts
+
+1. Create a token on the MCP server card. Under Tools, choose "Selected SSH hosts only" and select 1-256 saved SSH hosts. "All tools" remains the default. Existing tokens keep their permissions.
+2. Clear "Run commands" for inventory access alone. For commands, start with "Operate (always ask)". Connected hosts are ready to use. To connect automatically, enable it on the token and allow "AI opens terminals" under Production safety. Production hosts require separate permission to connect. First connect manually in NexTerm to confirm the host key and current connection settings. Unlock the credential vault if the host uses it.
+3. Save the secret shown once and set `NEXTERM_MCP_TOKEN` in the environment that starts Codex. Select "Copy Codex configuration" and add it to `~/.codex/config.toml`. The desktop defaults follow.
+
+```toml
+[mcp_servers.nexterm]
+url = "http://127.0.0.1:47821/mcp"
+bearer_token_env_var = "NEXTERM_MCP_TOKEN"
+tool_timeout_sec = 660
+```
+
+Use `list_hosts` with an optional name filter, `query`. Pass one returned `asset_id` and one `command` to `exec_command`. For example, ask Codex to run `df -h` on a test host. Each call runs in a separate non-interactive shell without opening a terminal tab. Session IDs, tags and batch targets are rejected. The command timeout defaults to 60 seconds (`timeout` accepts 1-300 seconds). A remote process may still be running after a timeout. Check before retrying. The Codex tool timeout allows additional time for approvals in NexTerm.
+
+Rotating the secret preserves host access. To change access, revoke and recreate the token. See [Security](security.en.md#mcp-server) for token handling.
 
 ## Everyday operations
 

@@ -5,13 +5,7 @@
 // is unavailable the whole UI section must hide; never fabricate a version and never claim install success.
 
 import { psQuote } from "../../lib/psQuote";
-
-// shellQuote wraps dynamic arguments (base URL/enroll code/version) in single-quoted safe form, preventing
-// characters like ; & $() in URL paths from being treated as shell command syntax (the server-side normalizeBaseURL allows
-// these characters).
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
+import { shellQuote } from "../../lib/shellQuote";
 
 // insecure relaxes the certificate check only when explicitly configured for that base URL: the curl downloading the script also gets
 // --insecure (with self-signed HTTPS the left side of the pipe would otherwise fail the certificate first and the script never receives content),
@@ -21,7 +15,7 @@ export function oneLineInstallCommand(baseUrl: string, insecure: boolean, code: 
   return `curl -fsSL${insecure ? " --insecure" : ""} ${shellQuote(scriptUrl)} | sh -s -- --server ${shellQuote(baseUrl)} --code ${shellQuote(code)} --version ${shellQuote(version)}${insecure ? " --insecure" : ""}`;
 }
 
-export { psQuote };
+export { psQuote, shellQuote };
 
 // Windows devices go through the PowerShell install-device.ps1: only the scriptblock form
 // can pass --server/--code/--version through to the remote script (same parameter names as the sh version); a direct

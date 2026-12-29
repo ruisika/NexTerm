@@ -264,8 +264,9 @@ import { useUi } from "../../app/store";
 
 let mounted: MountedView | undefined;
 
-function mountApp(withImport = false, leftOpen = false, paneCount = 1): MountedView {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mountApp(withImport = false, leftOpen = false, paneCount = 1,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+): MountedView {
   mocks.attachSeq = 0;
   useUi.setState({ leftOpen });
   const panes = Array.from({ length: paneCount }, (_, index) => ({
@@ -427,6 +428,19 @@ async function reconnectAndExpectStaleCleared(): Promise<void> {
 }
 
 describe("persistent asset session refresh", () => {
+  it("invalidates saved logins when a local or remote asset edit changes the inventory", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mounted = mountApp(false, false, 1, client);
+    await flush();
+    for (const change of [notifyAssetDataChanged, () => fireSyncEvent("inventory://changed", {})]) {
+      client.setQueryData(["credentials"], [{ id: "c1", accounts: [{ id: "a1" }] }]);
+      expect(client.getQueryState(["credentials"])?.isInvalidated).toBe(false);
+      act(change);
+      expect(client.getQueryState(["credentials"])?.isInvalidated).toBe(true);
+      await flush();
+    }
+  });
+
   for (const leftOpen of [false, true]) {
     it(`uses real JumpPalette and AssetEditor with leftOpen=${leftOpen}, then clears stale after reconnect`, async () => {
       mounted = mountApp(false, leftOpen);

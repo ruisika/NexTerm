@@ -124,7 +124,7 @@ type runState struct {
 	owner         *ownership
 	stream        agent.Stream
 	memory        *guard.Memory
-	eino          *takeoverRuntime
+	pi            *takeoverRuntime
 	cancelFn      adk.AgentCancelFunc
 	eventMu       sync.Mutex
 	seq           uint64
@@ -193,6 +193,7 @@ func (s *runState) stopReason() string {
 }
 
 func (s *runState) installIterationLocked() {
+	s.cancelFn, s.cancelOutcome = nil, nil
 	s.iterCtx, s.iterCancel = context.WithCancel(s.ctx)
 }
 

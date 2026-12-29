@@ -12,6 +12,7 @@ import { type ToolGroup, toolGroupSummary, toolGroupFailedText } from "../toolGr
 import { scheduledRunLabel } from "../scheduledRun";
 import { t, translateMessage } from "../../../i18n";
 import { joinStats } from "../../../ui/listText";
+import { AssetToolLogins } from "./AssetToolLogins";
 
 
 export const ChatBubble = memo(function ChatBubble({
@@ -23,6 +24,7 @@ export const ChatBubble = memo(function ChatBubble({
   onContinue,
   onEdit,
   readOnly = false,
+  visible = true,
 }: {
   item: ChatItem;
   streaming: boolean;
@@ -34,6 +36,7 @@ export const ChatBubble = memo(function ChatBubble({
   onEdit: (item: ChatItem) => void;
   // readOnly shows a saved conversation without its actions (edit, retry, plan approval), as in the AI workbench.
   readOnly?: boolean;
+  visible?: boolean;
 }) {
   if (item.role === "user" && item.event) {
     return (
@@ -197,7 +200,7 @@ export const ChatBubble = memo(function ChatBubble({
   if (item.role === "plan") {
     return <PlanBubble item={item} approved={planApproved} onApprove={onApprovePlan} readOnly={readOnly} />;
   }
-  if (item.role === "tool") return <ToolBubble item={item} />;
+  if (item.role === "tool") return <ToolBubble item={item} visible={visible} />;
   return null;
 });
 
@@ -286,7 +289,7 @@ function firstLine(text: string): string {
 
 // The bubble is one line until opened: the tool, its input, the outcome. Opening it shows the whole input and
 // output. A failure or refusal keeps its first line visible while closed, so a collapsed card never hides an error.
-function ToolBubble({ item }: { item: Extract<ChatItem, { role: "tool" }> }) {
+function ToolBubble({ item, visible }: { item: Extract<ChatItem, { role: "tool" }>; visible: boolean }) {
   const [open, setOpen] = useState(false);
   const running = item.summary === undefined;
   const full = item.text ?? "";
@@ -348,6 +351,9 @@ function ToolBubble({ item }: { item: Extract<ChatItem, { role: "tool" }> }) {
               </pre>
             </div>
           )}
+          {visible && item.ok && !running && item.assetIds?.length && (item.name === "list_assets" || item.name === "asset_get") ? (
+            <AssetToolLogins key={item.callId} assetIds={item.assetIds} />
+          ) : null}
           {body && (
             <div>
               <div className="text-[10px] text-neutral-500">{blocked ? t("Result") : t("Output ({length} characters)", { length: output.length })}</div>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { mcpApi, type McpStateDTO, type McpTokenInfo, type McpTokenScope } from "../../ipc/mcpApi";
+import { mcpApi, type McpHostAccess, type McpStateDTO, type McpTokenInfo, type McpTokenScope } from "../../ipc/mcpApi";
 import { useUi } from "../../app/store";
 import { ask } from "../../ui/dialogs";
 import { copyTextWithToast } from "../../ui/copyWithToast";
@@ -8,6 +8,7 @@ import { IconPlug } from "../../ui/icons";
 import { formatDateTime, t } from "../../i18n";
 import { SyncScopeBadge } from "./SyncScopeBadge";
 import { reportSettingVisible } from "./settingsIndex";
+import { McpHostPicker, McpHostSummary, useMcpSshHosts } from "./McpHostPicker";
 
 const SCOPE_LABELS: Record<McpTokenScope, string> = {
   read_only: t("Read-only"),
@@ -22,6 +23,15 @@ const SCOPE_HINTS: Record<McpTokenScope, string> = {
 };
 
 const TOKEN_PLACEHOLDER = "<token>";
+
+function codexConfig(url: string): string {
+  return [
+    "[mcp_servers.nexterm]",
+    `url = ${JSON.stringify(url)}`,
+    'bearer_token_env_var = "NEXTERM_MCP_TOKEN"',
+    "tool_timeout_sec = 660",
+  ].join("\n");
+}
 
 // claudeCommand is the Claude Code command that adds this server.
 export function claudeCommand(url: string, token: string): string {
@@ -67,6 +77,11 @@ function serverUrl(): string {
 // are the signed-in account's own and the administrator turns the endpoint on. It renders nothing where MCP is not
 // offered.
 export function McpServerCard() {
+  const accountEpoch = useUi((s) => s.accountEpoch);
+  return <McpAccountCard key={accountEpoch} />;
+}
+
+function McpAccountCard() {
   const pushToast = useUi((s) => s.pushToast);
   const [state, setState] = useState<McpStateDTO | null>(null);
   const [address, setAddress] = useState("127.0.0.1");
@@ -76,6 +91,8 @@ export function McpServerCard() {
   const [scope, setScope] = useState<McpTokenScope>("operate");
   const [secret, setSecret] = useState<Secret | null>(null);
   const [expiryDays, setExpiryDays] = useState(0);
+  const [hosts, setHosts] = useState<McpHostAccess>();
+  const ssh = useMcpSshHosts(!!hosts || !!state?.tokens?.some((token) => token.hosts));
 
   const apply = (next: McpStateDTO) => {
     setState(next);
@@ -108,6 +125,8 @@ export function McpServerCard() {
   const server = !!state.server;
   const url = server ? serverUrl() : (state.status.url ?? `http://127.0.0.1:${state.config.port}/mcp`);
   const shownToken = secret?.secret ?? TOKEN_PLACEHOLDER;
+  const validHosts = !hosts || (state.supportsHostAccess && ssh.isSuccess && hosts.assetIds.length > 0 && hosts.assetIds.every((id) => ssh.data.has(id)));
+  const canCreate = !busy && !!name.trim() && validHosts;
 
   const save = async (enabled: boolean) => {
     if (busy || !portValid) return;
@@ -145,13 +164,19 @@ export function McpServerCard() {
 
   const create = async () => {
     const trimmed = name.trim();
-    if (busy || !trimmed) return;
+    if (!canCreate) return;
     setBusy(true);
     try {
-      const result = server && expiryDays > 0 ? await mcpApi.createToken(trimmed, scope, Date.now() + expiryDays * DAY_MS) : await mcpApi.createToken(trimmed, scope);
+      const expiresAt = server && expiryDays > 0 ? Date.now() + expiryDays * DAY_MS : undefined;
+      const result = hosts
+        ? await mcpApi.createToken(trimmed, scope, expiresAt, hosts)
+        : expiresAt
+          ? await mcpApi.createToken(trimmed, scope, expiresAt)
+          : await mcpApi.createToken(trimmed, scope);
       apply(result.state);
       setSecret({ tokenName: result.token.name, secret: result.secret });
       setName("");
+      if (hosts) setHosts({ ...hosts, assetIds: [], autoConnect: false });
     } catch (error) {
       pushToast(
         "error",
@@ -315,7 +340,7 @@ export function McpServerCard() {
         <ul className="mb-3 flex flex-col gap-2">
           {state.tokens.map((token) => (
             <li key={token.id} className="flex flex-wrap items-center gap-2" data-mcp-token={token.name}>
-              <span className="min-w-0 text-[12.5px] text-neutral-200">{token.name}</span>
+              <span className="min-w-0 break-all text-[12.5px] text-neutral-200">{token.name}</span>
               <span className="nx-badge">{SCOPE_LABELS[token.scope as McpTokenScope] ?? token.scope}</span>
               <span className="nx-hint min-w-0 flex-1">
                 {token.lastUsedAt
@@ -332,6 +357,7 @@ export function McpServerCard() {
               <button type="button" className="nx-btn nx-btn-ghost nx-btn-sm" disabled={busy} onClick={() => void revoke(token)}>
                 {t("Revoke")}
               </button>
+              {token.hosts && <McpHostSummary access={token.hosts} ssh={ssh} />}
             </li>
           ))}
         </ul>
@@ -351,7 +377,16 @@ export function McpServerCard() {
               }
             }}
           />
-          <select className="nx-input nx-input-sm" aria-label={t("Token scope")} value={scope} disabled={busy} onChange={(e) => setScope(e.target.value as McpTokenScope)}>
+          <select
+            className="nx-input nx-input-sm w-auto max-w-full"
+            aria-label={t("Token scope")}
+            value={scope}
+            disabled={busy}
+            onChange={(e) => {
+              setScope(e.target.value as McpTokenScope);
+              if (hosts?.autoConnect && e.target.value === "read_only") setHosts({ ...hosts, autoConnect: false });
+            }}
+          >
             {(Object.keys(SCOPE_LABELS) as McpTokenScope[]).map((value) => (
               <option key={value} value={value}>
                 {SCOPE_LABELS[value]}
@@ -359,7 +394,7 @@ export function McpServerCard() {
             ))}
           </select>
           {server && (
-            <select className="nx-input nx-input-sm" aria-label={t("Token expiry")} value={expiryDays} disabled={busy} onChange={(e) => setExpiryDays(Number(e.target.value))}>
+            <select className="nx-input nx-input-sm w-auto max-w-full" aria-label={t("Token expiry")} value={expiryDays} disabled={busy} onChange={(e) => setExpiryDays(Number(e.target.value))}>
               {EXPIRY_CHOICES.map((choice) => (
                 <option key={choice.days} value={choice.days}>
                   {choice.label}
@@ -367,11 +402,29 @@ export function McpServerCard() {
               ))}
             </select>
           )}
-          <button type="button" className="nx-btn nx-btn-outline nx-btn-sm" disabled={busy || !name.trim()} onClick={() => void create()}>
+        </div>
+        <p className="nx-hint mt-1">{SCOPE_HINTS[scope]}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {state.supportsHostAccess && (
+            <label className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px] text-neutral-200">
+              {t("Tools")}
+              <select
+                className="nx-input nx-input-sm w-auto max-w-full"
+                aria-label={t("Tools")}
+                value={hosts ? "ssh" : "all"}
+                disabled={busy}
+                onChange={(e) => setHosts(e.target.value === "ssh" ? { assetIds: [], exec: true, autoConnect: false } : undefined)}
+              >
+                <option value="all">{t("All tools")}</option>
+                <option value="ssh">{t("Selected SSH hosts only")}</option>
+              </select>
+            </label>
+          )}
+          {state.supportsHostAccess && hosts && <McpHostPicker access={hosts} onChange={setHosts} ssh={ssh} readOnly={scope === "read_only"} busy={busy} />}
+          <button type="button" className="nx-btn nx-btn-outline nx-btn-sm" disabled={!canCreate} onClick={() => void create()}>
             {t("Create token")}
           </button>
         </div>
-        <p className="nx-hint mt-1">{SCOPE_HINTS[scope]}</p>
       </div>
 
       {secret && (
@@ -394,6 +447,14 @@ export function McpServerCard() {
       )}
 
       <div className="mt-3 flex flex-col gap-2 border-t border-neutral-800/60 pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 break-all text-[12.5px] text-neutral-200">Codex · ~/.codex/config.toml</span>
+          <button type="button" className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => copy(codexConfig(url))}>
+            {t("Copy Codex configuration")}
+          </button>
+        </div>
+        <pre className="nx-code whitespace-pre-wrap break-all" data-mcp-codex>{codexConfig(url)}</pre>
+        <p className="nx-hint break-words">{t("Set NEXTERM_MCP_TOKEN to the token secret in the environment that starts Codex.")}</p>
         <div className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 flex-1 text-[12.5px] text-neutral-200">{t("Claude Code")}</span>
           <button type="button" className="nx-btn nx-btn-ghost nx-btn-sm" onClick={() => copy(claudeCommand(url, shownToken))}>

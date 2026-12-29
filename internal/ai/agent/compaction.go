@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Hello-CTF/NexTerm/internal/ai/compact"
+	"github.com/Hello-CTF/NexTerm/internal/ai/picore"
 	"github.com/Hello-CTF/NexTerm/internal/ai/provider"
 	"github.com/Hello-CTF/NexTerm/internal/ai/tools"
 	"github.com/Hello-CTF/NexTerm/internal/msg"
@@ -90,7 +91,7 @@ type compactionHandler struct {
 	onUsage        func(*schema.Message, time.Duration) error
 	// onSummary receives a summary that replaced the history before the run,
 	// so it can be saved and later runs start from it.
-	onSummary func(summary string, replaced int)
+	onSummary func(summary string, replaced, kept int)
 	// onSummaryFailed reports the first failed summary of the run; later
 	// model calls fall back to trimming instead of retrying the summary.
 	onSummaryFailed func(error)
@@ -137,11 +138,10 @@ func (h *compactionHandler) BeforeModelRewriteState(ctx context.Context, state *
 	messages := state.Messages
 	summarized := false
 	if h.wantsSummary(messages, state.ToolInfos) {
-		finalized, _, err := h.summarize(ctx, messages, 0)
+		finalized, summary, err := h.summarizeTurn(ctx, messages)
 		switch {
 		case err == nil:
-			messages = finalized
-			summarized = true
+			messages, summarized = finalized, summary != ""
 		case ctx.Err() != nil:
 			return ctx, nil, err
 		default:
@@ -163,14 +163,43 @@ func (h *compactionHandler) BeforeModelRewriteState(ctx context.Context, state *
 	return ctx, &final, nil
 }
 
+// RecoverOverflow handles a provider rejection even when local token estimates
+// were below the trigger. The caller may retry the model request once, and
+// only when the projected input actually shrank.
+func (h *compactionHandler) RecoverOverflow(ctx context.Context, state *adk.ChatModelAgentState) (*adk.ChatModelAgentState, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if h.model == nil || h.summaryFailed.Load() {
+		return state, nil
+	}
+	messages, summary, err := h.summarizeTurn(ctx, state.Messages)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		h.failSummary(err)
+		return state, nil
+	}
+	if summary == "" || estimatedMessages(provider.ProjectModelMessages(messages)) >= estimatedMessages(provider.ProjectModelMessages(state.Messages)) {
+		return state, nil
+	}
+	if h.onCompact != nil {
+		h.onCompact()
+	}
+	final := *state
+	final.Messages = messages
+	return &final, nil
+}
+
 func (h *compactionHandler) compactHistory(ctx context.Context, messages []*schema.Message) ([]*schema.Message, error) {
 	if h.wantsSummary(messages, nil) {
-		finalized, summary, err := h.summarize(ctx, messages, durableCompactionReserve)
+		finalized, summary, kept, err := h.summarizeHistory(ctx, messages)
 		switch {
 		case err == nil:
 			if h.onSummary != nil {
 				_, contextMsgs := splitSystemPrefix(messages)
-				h.onSummary(summary, len(contextMsgs))
+				h.onSummary(summary, len(contextMsgs)-kept, kept)
 			}
 			if h.onCompact != nil {
 				h.onCompact()
@@ -189,15 +218,82 @@ func (h *compactionHandler) compactHistory(ctx context.Context, messages []*sche
 	return fitted, nil
 }
 
-func (h *compactionHandler) summarize(ctx context.Context, messages []*schema.Message, retainedReserve int) ([]*schema.Message, string, error) {
+// Only sizes and roles enter Pi. Account for tool envelopes and images using
+// the same estimator as the model budget. Never split a call from its result.
+func piCut(messages []*schema.Message, budget int) (int, error) {
+	entries := make([]picore.Entry, len(messages))
+	for i, message := range messages {
+		role := string(message.Role)
+		if message.Role == schema.Tool {
+			role = "toolResult"
+		}
+		entries[i] = picore.Entry{Role: role, Tokens: (estimatedMessages(messages[i:i+1]) + 2) / 3}
+	}
+	return picore.FindCutPoint(entries, max(budget, 1))
+}
+
+// Pi can include the group that crosses the target. Move whole groups to
+// the summarized prefix until the remaining suffix fits.
+func fitPiTail(history []*schema.Message, cut, budget int) int {
+	tailSize := estimatedMessages(history[cut:])
+	for cut < len(history) && (history[cut].Role == schema.Tool || tailSize > budget*3) {
+		tailSize -= estimatedMessages(history[cut : cut+1])
+		cut++
+	}
+	return cut
+}
+
+// Durable summaries keep a raw tail across restarts. When even the latest
+// group is too big, include it in the segmented summary and fit a preview
+// only for this request. A future run must not reattach that oversized group.
+func (h *compactionHandler) summarizeHistory(ctx context.Context, messages []*schema.Message) ([]*schema.Message, string, int, error) {
+	system, history := splitSystemPrefix(messages)
+	budget := min(retainedUserBudgetCap, compactionTriggerTokens(h.window)/3)
+	cut, err := piCut(history, budget)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	cut = fitPiTail(history, min(len(history), max(cut, 1)), budget)
 	summaryCtx, cancel := context.WithTimeout(ctx, h.summaryCallTimeout())
 	defer cancel()
-	system, contextMsgs := splitSystemPrefix(messages)
-	summary, err := h.summarizeAll(summaryCtx, contextMsgs)
+	summary, err := h.summarizeAll(summaryCtx, history[:cut])
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if cut == len(history) {
+		return h.finalize(system, history, summary, durableCompactionReserve), summary, 0, nil
+	}
+	fitted := h.finalizeAt(system, history, summary, durableCompactionReserve, cut)
+	return fitted, summary, len(history) - cut, nil
+}
+
+func (h *compactionHandler) summarizeTurn(ctx context.Context, messages []*schema.Message) ([]*schema.Message, string, error) {
+	system, history := splitSystemPrefix(messages)
+	start := len(history) - len(retainRecentUnit(history))
+	cut := start
+	if start < len(history)-1 {
+		// A single long tool turn can exceed the entire window. Allow Pi to
+		// split it, keeping the original instruction even across a split.
+		budget := min(retainedUserBudgetCap, compactionTriggerTokens(h.window)/3, estimatedMessages(history)/9)
+		idx, err := piCut(history[start:], budget)
+		if err != nil {
+			return nil, "", err
+		}
+		cut = fitPiTail(history, start+idx, budget)
+		if cut == start+1 && cut < len(history) {
+			cut = start
+		}
+	}
+	if cut == 0 {
+		return messages, "", nil
+	}
+	summaryCtx, cancel := context.WithTimeout(ctx, h.summaryCallTimeout())
+	defer cancel()
+	summary, err := h.summarizeAll(summaryCtx, history[:cut])
 	if err != nil {
 		return nil, "", err
 	}
-	return h.finalize(system, contextMsgs, summary, retainedReserve), summary, nil
+	return h.finalizeAt(system, history, summary, 0, cut), summary, nil
 }
 
 func (h *compactionHandler) summaryCallTimeout() time.Duration {
@@ -259,8 +355,19 @@ func (h *compactionHandler) mergeSummaries(ctx context.Context, texts []string) 
 }
 
 func (h *compactionHandler) finalize(system, contextMsgs []*schema.Message, summary string, retainedReserve int) []*schema.Message {
+	cut := len(contextMsgs) - len(retainRecentUnit(contextMsgs))
+	if retainedReserve > 0 {
+		cut = len(contextMsgs)
+	}
+	return h.finalizeAt(system, contextMsgs, summary, retainedReserve, cut)
+}
+
+func (h *compactionHandler) finalizeAt(system, contextMsgs []*schema.Message, summary string, retainedReserve, cut int) []*schema.Message {
 	summaryMessage := schema.UserMessage("[History Summary]\n" + summary)
 	retained := retainRecentUnit(contextMsgs)
+	if retainedReserve > 0 && cut < len(contextMsgs) {
+		retained = contextMsgs[cut:]
+	}
 	earlier := contextMsgs[:len(contextMsgs)-len(retained)]
 	var note []*schema.Message
 	if text := h.planStateNote(contextMsgs); text != "" {
@@ -269,12 +376,19 @@ func (h *compactionHandler) finalize(system, contextMsgs []*schema.Message, summ
 	userBudget := min(compactionTriggerTokens(h.window)/3, retainedUserBudgetCap) * 3
 	if retainedReserve > 0 {
 		budget := compactionTriggerTokens(h.window)*3 - estimatedMessages(system) - estimatedMessages([]*schema.Message{summaryMessage}) - retainedReserve
-		if budget <= 0 {
-			retained = nil
-		} else {
-			retained = truncateContentsToBudget(retained, budget)
+		// The reserve applies only to optional copies. A persisted tail is
+		// absent from the summary and must reach this request intact too.
+		if cut == len(contextMsgs) {
+			if budget <= 0 {
+				retained = nil
+			} else {
+				retained = truncateContentsToBudget(retained, budget)
+			}
 		}
 		userBudget = min(userBudget, budget-estimatedMessages(retained)-estimatedMessages(note))
+	} else if cut > len(earlier) {
+		// Preserve the user's request verbatim when splitting a long turn.
+		retained = append([]*schema.Message{retained[0]}, contextMsgs[cut:]...)
 	}
 	kept := retainEarlierUserMessages(earlier, userBudget)
 	result := make([]*schema.Message, 0, len(system)+2+len(kept)+len(retained))
@@ -282,7 +396,17 @@ func (h *compactionHandler) finalize(system, contextMsgs []*schema.Message, summ
 	result = append(result, summaryMessage)
 	result = append(result, note...)
 	result = append(result, kept...)
-	result = append(result, retained...)
+	for _, message := range retained {
+		// Usage measures the old prompt. Keeping it on an assistant in the
+		// new tail would immediately trigger another summary on resume.
+		if reportedTotalTokens(message) > 0 {
+			copyMessage, meta := *message, *message.ResponseMeta
+			meta.Usage = nil
+			copyMessage.ResponseMeta = &meta
+			message = &copyMessage
+		}
+		result = append(result, message)
+	}
 	return result
 }
 

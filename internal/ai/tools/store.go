@@ -7,7 +7,10 @@ import (
 	"github.com/Hello-CTF/NexTerm/internal/store"
 )
 
-func WithStore(deps Dependencies, storage *store.Store, database Database) Dependencies {
+// WithStore backs the owner-scoped tools with the application store. secrets
+// decrypts the vault credential an asset references, so list_assets can tell
+// the model the saved login password; a nil one leaves it unavailable.
+func WithStore(deps Dependencies, storage *store.Store, database Database, secrets CredentialSecrets) Dependencies {
 	if database != nil {
 		deps.Database = database
 	}
@@ -29,18 +32,14 @@ func WithStore(deps Dependencies, storage *store.Store, database Database) Depen
 			if row.Kind == store.AssetKindDevice {
 				continue
 			}
-			asset := Asset{ID: row.ID, Name: row.Name, Kind: row.Kind, Tags: row.Tags}
+			asset := Asset{ID: row.ID, Name: row.Name, Kind: row.Kind, Tags: row.Tags, Username: resolved.ConnectionUsername()}
 			if row.Host != nil {
 				asset.Host = *row.Host
 			}
 			if row.Port != nil {
 				asset.Host = fmt.Sprintf("%s:%d", asset.Host, *row.Port)
 			}
-			// The username shown is the one a connection would use, including a group default; an unresolvable
-			// group leaves the asset's own value (informational listing, no credential).
-			if row.Username != nil {
-				asset.Username = *row.Username
-			}
+			asset.Password, asset.PasswordNote = assetLoginSecret(ctx, storage, secrets, resolved)
 			assets = append(assets, asset)
 		}
 		return assets, nil

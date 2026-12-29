@@ -68,8 +68,8 @@ func newMCPServerHarness(t *testing.T, approvalTTL time.Duration) *mcpServerHarn
 			t.Fatal(err)
 		}
 	}
-	deps := tools.WithStore(tools.Dependencies{}, database, nil)
-	deps.Assets = tools.NewStoreAssetAdmin(database, func(context.Context) {})
+	deps := tools.WithStore(tools.Dependencies{}, database, nil, nil)
+	deps.Assets = tools.NewStoreAssetAdmin(database, nil, func(context.Context) {})
 	deps.DockerPS = func(context.Context, string) ([]tools.Container, error) { return []tools.Container{}, nil }
 	broker := server.NewEventBroker()
 	runtime := &mcpRuntime{

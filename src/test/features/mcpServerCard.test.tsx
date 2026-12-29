@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { act } from "react";
-import { flush, flushUntil, mount, type MountedView } from "./reactTestUtils";
+import { flush, flushUntil, mount, mountWithClient, type MountedView } from "./reactTestUtils";
 import type { McpStateDTO } from "../../ipc/mcpApi";
 
 const mocks = vi.hoisted(() => ({
@@ -15,8 +15,14 @@ const mocks = vi.hoisted(() => ({
   answer: vi.fn(),
   ask: vi.fn(),
   copy: vi.fn(),
+  assetList: vi.fn(),
   listeners: new Map<string, (payload: unknown) => void>(),
 }));
+
+vi.mock("../../ipc/commands", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../ipc/commands")>();
+  return { ...actual, assetApi: { ...actual.assetApi, list: mocks.assetList } };
+});
 
 vi.mock("../../ipc/mcpApi", () => ({
   mcpApi: {
@@ -95,6 +101,11 @@ function toggle(): HTMLInputElement {
   return mounted!.container.querySelector<HTMLInputElement>('input[aria-label="Turn on the MCP server"]')!;
 }
 
+function host(name: string) {
+  return [...mounted!.container.querySelectorAll<HTMLLabelElement>("fieldset label")]
+    .find((label) => label.textContent?.includes(name))?.querySelector<HTMLInputElement>("input");
+}
+
 function setValue(element: HTMLInputElement | HTMLSelectElement, value: string) {
   const prototype = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(element, value);
@@ -106,6 +117,13 @@ function setValue(element: HTMLInputElement | HTMLSelectElement, value: string) 
 }
 
 beforeEach(() => {
+  mocks.assetList.mockReset().mockResolvedValue([
+    { kind: "ssh", id: "first", name: "Web", username: "ops", host: "web.example", port: 22 },
+    { kind: "ssh", id: "second", name: "Backup", host: "backup.example", port: 2200 },
+    { kind: "ssh", id: "old", name: "Deleted", host: "old.example", deletedAt: 1 },
+    { kind: "local", id: "local", name: "Local" },
+    { kind: "ssh", id: "empty", name: "Unconfigured", host: " " },
+  ]);
   for (const fn of [mocks.get, mocks.set, mocks.createToken, mocks.rotateToken, mocks.revokeToken, mocks.approvals, mocks.answer, mocks.ask, mocks.copy]) fn.mockReset();
   mocks.listeners.clear();
   mocks.ask.mockResolvedValue(true);
@@ -122,14 +140,14 @@ afterEach(() => {
 describe("McpServerCard", () => {
   it("renders nothing where the server is not offered", async () => {
     mocks.get.mockResolvedValue({ ...off, supported: false });
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flush();
     expect(mounted.container.querySelector("[data-setting='mcp-server']")).toBeNull();
   });
 
   it("renders nothing when the command is missing", async () => {
     mocks.get.mockRejectedValue(new Error("unknown command"));
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flush();
     expect(mounted.container.querySelector("[data-setting='mcp-server']")).toBeNull();
   });
@@ -137,7 +155,7 @@ describe("McpServerCard", () => {
   it("turns the server on and shows the URL and the Claude Code command", async () => {
     mocks.get.mockResolvedValue(off);
     mocks.set.mockResolvedValue(running);
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flushUntil(() => !!mounted!.container.querySelector("[data-setting='mcp-server']"));
     expect(toggle().checked).toBe(false);
     await act(async () => {
@@ -157,7 +175,7 @@ describe("McpServerCard", () => {
 
   it("warns before listening on all interfaces and keeps the setting when declined", async () => {
     mocks.get.mockResolvedValue(off);
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flushUntil(() => !!mounted!.container.querySelector("[data-setting='mcp-server']"));
     await act(async () => {
       setValue(mounted!.container.querySelector<HTMLSelectElement>('select[aria-label="Listen address"]')!, "0.0.0.0");
@@ -193,7 +211,7 @@ describe("McpServerCard", () => {
       config: { ...off.config, enabled: true },
       status: { running: false, error: "address already in use" },
     });
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flushUntil(() => text().includes("address already in use"));
     expect(text()).toContain("Not running");
   });
@@ -211,8 +229,9 @@ describe("McpServerCard", () => {
       token,
       state: { ...running, tokens: [token] },
     });
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flushUntil(() => text().includes("No tokens yet"));
+    expect(mounted.container.querySelector('select[aria-label="Tools"]')).toBeNull();
     await act(async () => {
       setValue(mounted!.container.querySelector<HTMLInputElement>('input[aria-label="Token name"]')!, "Claude Code");
     });
@@ -223,6 +242,11 @@ describe("McpServerCard", () => {
     expect(mocks.createToken).toHaveBeenCalledWith("Claude Code", "operate");
     await flushUntil(() => !!mounted!.container.querySelector("[data-mcp-secret]"));
     expect(mounted.container.querySelector("[data-mcp-command]")?.textContent).toBe(claudeCommand("http://127.0.0.1:47821/mcp", "nxm_secret"));
+    await act(async () => button("Copy Codex configuration").click());
+    expect(mocks.copy).toHaveBeenCalledWith(
+      '[mcp_servers.nexterm]\nurl = "http://127.0.0.1:47821/mcp"\nbearer_token_env_var = "NEXTERM_MCP_TOKEN"\ntool_timeout_sec = 660',
+      "Copied",
+    );
     expect(text()).toContain("Never used");
     await act(async () => {
       button("Copy token").click();
@@ -233,6 +257,39 @@ describe("McpServerCard", () => {
     });
     expect(mounted.container.querySelector("[data-mcp-secret]")).toBeNull();
     expect(text()).not.toContain("nxm_secret");
+  });
+
+  it("searches live SSH assets and creates a token limited to the chosen host and tools", async () => {
+    const state = { ...running, supportsHostAccess: true };
+    const hosts = { assetIds: ["second"], exec: true, autoConnect: true };
+    const token = { id: "restricted", name: "Codex", scope: "operate", createdAt: 1, hosts };
+    mocks.get.mockResolvedValue(state);
+    mocks.createToken.mockResolvedValue({ token, secret: "nxh_secret", state: { ...state, tokens: [token] } });
+    mounted = mountWithClient(createElement(McpServerCard));
+    await flushUntil(() => text().includes("No tokens yet"));
+    act(() => {
+      setValue(mounted!.container.querySelector<HTMLInputElement>('input[aria-label="Token name"]')!, "Codex");
+      setValue(mounted!.container.querySelector<HTMLSelectElement>('select[aria-label="Tools"]')!, "ssh");
+    });
+    await flushUntil(() => !!host("Web"));
+    expect(host("Local")).toBeUndefined();
+    expect(host("Deleted")).toBeUndefined();
+    expect(host("Unconfigured")).toBeUndefined();
+    expect(button("Create token").disabled).toBe(true);
+    const auto = mounted.container.querySelector<HTMLInputElement>('input[aria-label="Connect unconnected hosts automatically"]')!;
+    expect(auto.checked).toBe(false);
+    act(() => setValue(mounted!.container.querySelector<HTMLInputElement>('input[aria-label="Search hosts to authorize"]')!, "2200"));
+    expect(host("Web")).toBeUndefined();
+    act(() => host("Backup")!.click());
+    act(() => auto.click());
+    await act(async () => button("Create token").click());
+    expect(mocks.createToken).toHaveBeenCalledWith("Codex", "operate", undefined, hosts);
+    const row = mounted.container.querySelector('[data-mcp-token="Codex"]');
+    expect(row?.textContent).toContain("list_hosts");
+    expect(row?.textContent).toContain("exec_command");
+    expect(row?.textContent).toContain("Backup");
+    expect(row?.textContent).not.toContain("Web");
+    expect(mounted.container.querySelector("[data-mcp-codex]")?.textContent).not.toContain("nxh_secret");
   });
 
   it("rotates and revokes a token after confirmation", async () => {
@@ -253,7 +310,7 @@ describe("McpServerCard", () => {
       },
     });
     mocks.revokeToken.mockResolvedValue(running);
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flushUntil(() => !!mounted!.container.querySelector("[data-mcp-token='cursor']"));
     expect(text()).toContain("Last used");
 
@@ -291,7 +348,7 @@ describe("McpServerCard on the browser-mode server", () => {
 
   it("shows the account's tokens and the server's own address without listener settings", async () => {
     mocks.get.mockResolvedValue(serverState);
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flushUntil(() => !!mounted!.container.querySelector("[data-setting='mcp-server']"));
     expect(toggle()).toBeNull();
     expect(mounted.container.querySelector('input[aria-label="Port"]')).toBeNull();
@@ -305,7 +362,7 @@ describe("McpServerCard on the browser-mode server", () => {
     mocks.get.mockResolvedValue({ ...serverState, tokens: [] });
     const token = { id: "t2", name: "ci", scope: "operate", createdAt: 1, expiresAt: Date.now() + 30 * 86_400_000 };
     mocks.createToken.mockResolvedValue({ secret: "nxm_secret", token, state: { ...serverState, tokens: [token] } });
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flushUntil(() => text().includes("No tokens yet"));
     await act(async () => {
       setValue(mounted!.container.querySelector<HTMLInputElement>('input[aria-label="Token name"]')!, "ci");
@@ -322,9 +379,38 @@ describe("McpServerCard on the browser-mode server", () => {
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + 30 * 86_400_000);
   });
 
+  it("keeps the account expiry but drops auto-connect when switching to read-only or listing only", async () => {
+    const state = { ...serverState, supportsHostAccess: true };
+    mocks.get.mockResolvedValue(state);
+    mocks.createToken.mockResolvedValue({ token: { name: "Inventory" }, secret: "nxh_secret", state });
+    mounted = mountWithClient(createElement(McpServerCard));
+    await flushUntil(() => !!mounted!.container.querySelector('select[aria-label="Tools"]'));
+    act(() => {
+      setValue(mounted!.container.querySelector<HTMLInputElement>('input[aria-label="Token name"]')!, "Inventory");
+      setValue(mounted!.container.querySelector<HTMLSelectElement>('select[aria-label="Token expiry"]')!, "30");
+      setValue(mounted!.container.querySelector<HTMLSelectElement>('select[aria-label="Tools"]')!, "ssh");
+    });
+    await flushUntil(() => !!host("Web"));
+    const auto = mounted.container.querySelector<HTMLInputElement>('input[aria-label="Connect unconnected hosts automatically"]')!;
+    const scope = mounted.container.querySelector<HTMLSelectElement>('select[aria-label="Token scope"]')!;
+    act(() => host("Web")!.click());
+    act(() => auto.click());
+    act(() => setValue(scope, "read_only"));
+    expect(auto.disabled).toBe(true);
+    expect(auto.checked).toBe(false);
+    act(() => setValue(scope, "operate"));
+    act(() => auto.click());
+    act(() => mounted!.container.querySelector<HTMLInputElement>('input[aria-label="Run commands"]')!.click());
+    expect(auto.disabled).toBe(true);
+    expect(auto.checked).toBe(false);
+    await act(async () => button("Create token").click());
+    expect(mocks.createToken).toHaveBeenCalledWith("Inventory", "operate", expect.any(Number), { assetIds: ["first"], exec: false, autoConnect: false });
+    expect(mounted.container.querySelector("[data-mcp-codex]")?.textContent).toContain(`url = "${window.location.origin}/mcp"`);
+  });
+
   it("says when the administrator turned MCP off", async () => {
     mocks.get.mockResolvedValue({ ...serverState, config: { ...serverState.config, enabled: false }, status: { running: false } });
-    mounted = mount(createElement(McpServerCard));
+    mounted = mountWithClient(createElement(McpServerCard));
     await flushUntil(() => text().includes("Turned off by the administrator"));
     expect(mounted.container.querySelector("[data-mcp-url]")).toBeNull();
   });

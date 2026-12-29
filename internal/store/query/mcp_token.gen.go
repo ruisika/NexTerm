@@ -32,6 +32,7 @@ func newMCPToken(db *gorm.DB, opts ...gen.DOOption) mCPToken {
 	_mCPToken.Name = field.NewString(tableName, "name")
 	_mCPToken.NameKey = field.NewString(tableName, "name_key")
 	_mCPToken.Scope = field.NewString(tableName, "scope")
+	_mCPToken.HostsJSON = field.NewString(tableName, "hosts_json")
 	_mCPToken.Hash = field.NewString(tableName, "hash")
 	_mCPToken.PreviousHash = field.NewString(tableName, "previous_hash")
 	_mCPToken.PreviousUntil = field.NewInt64(tableName, "previous_until")
@@ -59,6 +60,7 @@ type mCPToken struct {
 	Name          field.String
 	NameKey       field.String
 	Scope         field.String
+	HostsJSON     field.String
 	Hash          field.String
 	PreviousHash  field.String
 	PreviousUntil field.Int64
@@ -88,6 +90,7 @@ func (m *mCPToken) updateTableName(table string) *mCPToken {
 	m.Name = field.NewString(table, "name")
 	m.NameKey = field.NewString(table, "name_key")
 	m.Scope = field.NewString(table, "scope")
+	m.HostsJSON = field.NewString(table, "hosts_json")
 	m.Hash = field.NewString(table, "hash")
 	m.PreviousHash = field.NewString(table, "previous_hash")
 	m.PreviousUntil = field.NewInt64(table, "previous_until")
@@ -119,12 +122,13 @@ func (m *mCPToken) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (m *mCPToken) fillFieldMap() {
-	m.fieldMap = make(map[string]field.Expr, 13)
+	m.fieldMap = make(map[string]field.Expr, 14)
 	m.fieldMap["id"] = m.ID
 	m.fieldMap["owner_id"] = m.OwnerID
 	m.fieldMap["name"] = m.Name
 	m.fieldMap["name_key"] = m.NameKey
 	m.fieldMap["scope"] = m.Scope
+	m.fieldMap["hosts_json"] = m.HostsJSON
 	m.fieldMap["hash"] = m.Hash
 	m.fieldMap["previous_hash"] = m.PreviousHash
 	m.fieldMap["previous_until"] = m.PreviousUntil

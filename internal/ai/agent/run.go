@@ -16,6 +16,7 @@ import (
 	"github.com/Hello-CTF/NexTerm/internal/ai/guard"
 	"github.com/Hello-CTF/NexTerm/internal/ai/hitl"
 	"github.com/Hello-CTF/NexTerm/internal/ai/memory"
+	"github.com/Hello-CTF/NexTerm/internal/ai/pirunner"
 	"github.com/Hello-CTF/NexTerm/internal/ai/provider"
 	"github.com/Hello-CTF/NexTerm/internal/ai/subagent"
 	"github.com/Hello-CTF/NexTerm/internal/ai/tools"
@@ -29,7 +30,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-type einoRuntime struct {
+type piRuntime struct {
 	runner        *adk.Runner
 	input         []*schema.Message
 	contextWindow uint64
@@ -40,37 +41,37 @@ type einoRuntime struct {
 	answer        string
 }
 
-func (r *einoRuntime) currentTurn() int {
+func (r *piRuntime) currentTurn() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.turns
 }
 
-func (r *einoRuntime) addTurn() {
+func (r *piRuntime) addTurn() {
 	r.mu.Lock()
 	r.turns++
 	r.mu.Unlock()
 }
 
-func (r *einoRuntime) setAnswer(answer string) {
+func (r *piRuntime) setAnswer(answer string) {
 	r.mu.Lock()
 	r.answer = answer
 	r.mu.Unlock()
 }
 
-func (r *einoRuntime) addUsage(value usage.Usage) {
+func (r *piRuntime) addUsage(value usage.Usage) {
 	r.mu.Lock()
 	r.total.Accumulate(value)
 	r.mu.Unlock()
 }
 
-func (r *einoRuntime) summary() (string, int, usage.Usage) {
+func (r *piRuntime) summary() (string, int, usage.Usage) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.answer, r.turns, r.total
 }
 
-func (r *einoRuntime) failure(err error) (string, int, usage.Usage, error) {
+func (r *piRuntime) failure(err error) (string, int, usage.Usage, error) {
 	_, turns, total := r.summary()
 	return "", turns, total, err
 }
@@ -207,16 +208,16 @@ func hitlTerminalError(terminal *hitl.Event) error {
 }
 
 func (r *Runner) run(current *job) (string, int, usage.Usage, error) {
-	if current.eino == nil {
-		if err := r.initializeEino(current); err != nil {
-			if current.eino == nil {
+	if current.pi == nil {
+		if err := r.initializePi(current); err != nil {
+			if current.pi == nil {
 				return "", 0, usage.Usage{}, err
 			}
-			_, turns, total := current.eino.summary()
+			_, turns, total := current.pi.summary()
 			return "", turns, total, err
 		}
 	}
-	runtime := current.eino
+	runtime := current.pi
 	cancelOption, cancelFn := adk.WithCancel()
 	current.pendingMu.Lock()
 	current.cancelFn = cancelFn
@@ -231,14 +232,14 @@ func (r *Runner) run(current *job) (string, int, usage.Usage, error) {
 	return answer, turns, total, err
 }
 
-func (r *Runner) initializeEino(current *job) error {
-	return r.setupEino(current, true)
+func (r *Runner) initializePi(current *job) error {
+	return r.setupPi(current, true)
 }
 
-// setupEino builds the run's agent. assembleInput loads and compacts the
+// setupPi builds the run's agent. assembleInput loads and compacts the
 // history and adds context, skills and memory for a new run; a
 // restored run resumes from its checkpoint and needs none of that.
-func (r *Runner) setupEino(current *job, assembleInput bool) error {
+func (r *Runner) setupPi(current *job, assembleInput bool) error {
 	var rows []store.MessageRow
 	if assembleInput {
 		var err error
@@ -267,8 +268,8 @@ func (r *Runner) setupEino(current *job, assembleInput bool) error {
 	if contextWindow == 0 {
 		contextWindow = defaultContextWindow
 	}
-	runtime := &einoRuntime{contextWindow: contextWindow, maxTurns: r.maxTurns(current.ctx)}
-	current.eino = runtime
+	runtime := &piRuntime{contextWindow: contextWindow, maxTurns: r.maxTurns(current.ctx)}
+	current.pi = runtime
 	compaction := newCompactionHandler(chatModel, contextWindow, func() {
 		// The compacted history may no longer hold the earlier screen reads a repeat read_screen would build on.
 		r.config.Tools.ForgetScreenReads(current.args.ConversationID)
@@ -286,8 +287,8 @@ func (r *Runner) setupEino(current *job, assembleInput bool) error {
 	}
 	var messages []*schema.Message
 	if assembleInput {
-		compaction.onSummary = func(summary string, replaced int) {
-			r.persistAutoSummary(current, summary, replaced)
+		compaction.onSummary = func(summary string, replaced, kept int) {
+			r.persistAutoSummary(current, summary, replaced, kept)
 		}
 		messages, err = r.assembleInput(current, rows, compaction)
 		if err != nil {
@@ -316,7 +317,7 @@ func (r *Runner) setupEino(current *job, assembleInput bool) error {
 		}
 		_ = current.emit(context.WithoutCancel(ctx), mapSubagentEvent(parentCallID, depth, event))
 	}}
-	einoTools, err := executionTools(current.ctx, execution)
+	hostTools, err := executionTools(current.ctx, execution)
 	if err != nil {
 		return err
 	}
@@ -333,21 +334,21 @@ func (r *Runner) setupEino(current *job, assembleInput bool) error {
 	if err != nil {
 		return err
 	}
-	einoTools = append(einoTools, memoryTools...)
+	hostTools = append(hostTools, memoryTools...)
 	runtime.input = messages
 	instruction := systemPromptFor(current.ctx, current.args.PlanMode, current.args.Locale)
 	returnDirectly := map[string]bool{}
 	if current.args.PlanMode {
 		returnDirectly["exit_plan_mode"] = true
 	}
-	toolNames, err := tools.ToolNames(current.ctx, einoTools)
+	toolNames, err := tools.ToolNames(current.ctx, hostTools)
 	if err != nil {
 		return err
 	}
 	toolSafety, unknownTool := tools.NewToolSafety(toolNames)
-	chatAgent, err := adk.NewChatModelAgent(current.ctx, &adk.ChatModelAgentConfig{
+	chatAgent, err := pirunner.New(current.ctx, &adk.ChatModelAgentConfig{
 		Name: "nexterm-ai", Description: "NexTerm ops assistant", Instruction: instruction, Model: chatModel, MaxIterations: runtime.maxTurns,
-		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: einoTools, ExecuteSequentially: true, UnknownToolsHandler: unknownTool}, ReturnDirectly: returnDirectly},
+		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: hostTools, ExecuteSequentially: true, UnknownToolsHandler: unknownTool}, ReturnDirectly: returnDirectly},
 		// The steer handler runs first so compaction sees delivered steers; the
 		// safety layer stays last so it wraps tool calls innermost and never
 		// swallows an interrupt raised by an outer layer.
@@ -421,7 +422,7 @@ type steerHandler struct {
 	*adk.BaseChatModelAgentMiddleware
 	runner  *Runner
 	current *job
-	runtime *einoRuntime
+	runtime *piRuntime
 }
 
 func (h *steerHandler) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
@@ -461,8 +462,8 @@ func (r *Runner) deliverSteers(current *job, state *adk.ChatModelAgentState) ([]
 // persistAutoSummary saves a summary made when a run started, placed before
 // the run's rows so it replaces exactly the history it summarized and never
 // splits the run's tool calls from their results.
-func (r *Runner) persistAutoSummary(current *job, summary string, replaced int) {
-	row := map[string]any{"type": historyTypeSummary, "summary": summary, "messages": replaced, "auto": true, "beforeJobId": current.id}
+func (r *Runner) persistAutoSummary(current *job, summary string, replaced, kept int) {
+	row := map[string]any{"type": historyTypeSummary, "summary": summary, "messages": replaced, "keptMessages": kept, "auto": true, "beforeJobId": current.id}
 	if err := r.store.MsgInsert(current.ctx, current.args.ConversationID, historyTypeSummary, row, nil, nil); err != nil {
 		slog.Warn("Failed to save the automatic AI history summary", "job", current.id, "error", err)
 	}
@@ -537,7 +538,7 @@ func (r *Runner) emitPendingEvents(current *job, pending []Event, bestEffort boo
 }
 
 func (r *Runner) consume(current *job, iterator *adk.AsyncIterator[*adk.AgentEvent]) (string, int, usage.Usage, error) {
-	runtime := current.eino
+	runtime := current.pi
 
 	defer func() { _ = r.flushAllPendingEvents(current, true) }()
 	for {
@@ -701,7 +702,7 @@ func (r *Runner) emitUsage(current *job, message *schema.Message, latency time.D
 }
 
 func (r *Runner) emitUsageChannel(current *job, message *schema.Message, latency time.Duration, channel string) error {
-	runtime := current.eino
+	runtime := current.pi
 	if message.ResponseMeta == nil || message.ResponseMeta.Usage == nil {
 		return nil
 	}
@@ -806,7 +807,7 @@ func (r *Runner) emitToolResult(current *job, message *schema.Message) (tools.Ou
 	}
 	text, cut := prefixBytes(result.Text, persistedToolResultLimit)
 	result.Truncated = result.Truncated || cut
-	if err := current.emit(current.ctx, Event{Type: "toolResult", ID: message.ToolCallID, OK: result.OK, Summary: summarize(result.Text), Text: text, Truncated: result.Truncated, ExitCode: result.ExitCode, Panic: result.Panic, Terminal: result.Terminal}); err != nil {
+	if err := current.emit(current.ctx, Event{Type: "toolResult", ID: message.ToolCallID, OK: result.OK, Summary: summarize(result.Text), Text: text, Truncated: result.Truncated, ExitCode: result.ExitCode, Panic: result.Panic, Terminal: result.Terminal, AssetIDs: result.VisibleAssetIDs(text)}); err != nil {
 		return result, "", err
 	}
 	if result.Todos != nil {
@@ -818,7 +819,7 @@ func (r *Runner) emitToolResult(current *job, message *schema.Message) (tools.Ou
 		if err := current.emit(current.ctx, Event{Type: "planSubmitted", Plan: result.Plan}); err != nil {
 			return result, "", err
 		}
-		current.eino.setAnswer(result.Plan)
+		current.pi.setAnswer(result.Plan)
 	}
 	return result, text, nil
 }

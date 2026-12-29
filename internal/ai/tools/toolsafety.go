@@ -68,15 +68,9 @@ func NewToolSafety(available []string, fatal ...error) (adk.ChatModelAgentMiddle
 	sort.Strings(names)
 	state := &toolSafetyState{streaks: map[string]int{}, hardStreaks: map[string]int{}, fatal: fatal}
 	handler := &toolSafetyHandler{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, state: state}
-	return handler, func(ctx context.Context, name, _ string) (string, error) {
-		result := encodeToolFailure(state.limit(name, unknownToolOutput(name, names)))
-		// The tool node does not route unknown tools through the tool
-		// middleware chain, so adk never emits their result event; send it
-		// here so the run loop persists and shows it like any other result.
-		message := schema.ToolMessage(result, compose.GetToolCallID(ctx), schema.WithToolName(name))
-		adk.EnsureMessageID(message)
-		_ = adk.SendEvent(ctx, adk.EventFromMessage(message, nil, schema.Tool, name))
-		return result, nil
+	// Pi publishes the result of every call, including an unknown tool.
+	return handler, func(_ context.Context, name, _ string) (string, error) {
+		return encodeToolFailure(state.limit(name, unknownToolOutput(name, names))), nil
 	}
 }
 
@@ -308,4 +302,14 @@ func clipToolFailure(text string) string {
 		cut--
 	}
 	return text[:cut] + "..."
+}
+
+// TruncatedToolResult records a call rejected by Pi before execution, even
+// when a partial response happened to contain syntactically valid JSON.
+func (h *toolSafetyHandler) TruncatedToolResult(name string) string {
+	return encodeToolFailure(h.state.limit(name, Output{
+		Text:      msg.T("The model reached its output limit. The tool did not run. Retry with shorter arguments."),
+		ModelText: fmt.Sprintf("The model reached its output limit. Tool %s did not run. Retry with shorter arguments.", name),
+		ExitCode:  1,
+	}))
 }

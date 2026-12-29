@@ -52,6 +52,8 @@ export interface AppTab {
   logSessionIds?: string[];
   dbKind?: DbKind;
   credId?: string;
+  // The selected login in the credentials panel, not a connection target.
+  credentialAssetId?: string;
   path?: string;
   // Address of a browser tab; never persisted (browser tabs are dropped when a layout is saved or restored).
   url?: string;

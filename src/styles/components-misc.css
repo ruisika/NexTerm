@@ -166,6 +166,39 @@
     font-weight: 500;
   }
 
+  /* Cover the path bar without moving the rows under the pointer. */
+  .nx-ftree-drop-status {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-inline: 10px;
+    background: color-mix(in srgb, var(--color-accent) 14%, var(--nx-bg-canvas));
+    color: var(--color-blue-300);
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .nx-files-pane [data-upload-to="current"] {
+    background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-blue-400) 60%, transparent);
+    border-radius: var(--radius-sm);
+  }
+  .nx-files-pane [data-upload-to] .nx-ftree-row {
+    background: transparent;
+    color: var(--nx-fg);
+  }
+  .nx-files-pane [data-upload-to] .nx-ftree-row :is(.nx-row-actions, .nx-row-more) {
+    visibility: hidden;
+  }
+  .nx-files-pane [data-upload-to] .nx-ftree-row[data-drop-target] {
+    background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-blue-400) 75%, transparent);
+    color: var(--nx-fg-strong);
+  }
+
   .nx-tree-caret {
     display: inline-flex;
     flex: 0 0 auto;

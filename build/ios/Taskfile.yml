@@ -335,6 +335,7 @@ tasks:
       - build/appicon.png
       - build/ios/LaunchScreen.storyboard
       - build/ios/LaunchIcon.imageset/Contents.json
+      - build/ios/LaunchIcon.imageset/icon-1024.png
       - build/ios/scripts/patch-xcode.mjs
       - build/ios/scripts/archive-xcode.sh
     generates:
@@ -351,8 +352,8 @@ tasks:
       - |
         LAUNCH_SET=build/ios/xcode/main/Assets.xcassets/LaunchIcon.imageset
         mkdir -p "$LAUNCH_SET"
-        cp build/ios/LaunchIcon.imageset/Contents.json "$LAUNCH_SET/Contents.json"
-        cp build/ios/xcode/main/Assets.xcassets/AppIcon.appiconset/icon-1024.png "$LAUNCH_SET/icon-1024.png"
+        # The launch screen displays the image without the home screen's corner mask.
+        cp build/ios/LaunchIcon.imageset/Contents.json build/ios/LaunchIcon.imageset/icon-1024.png "$LAUNCH_SET/"
 
   run:
     summary: Run the application in iOS Simulator

@@ -10,6 +10,7 @@ import {
 } from "../store";
 import { type SessionInfo } from "../../ipc/commands";
 import { wailsDragRegionStyle, wailsNoDragRegionStyle } from "../platform";
+import { WorkspaceCloseButton } from "../WorkspaceCloseButton";
 import { formatBinding, useKeybindings } from "../keybindings";
 import { isTouchShell } from "./shellMode";
 import { useShell } from "./useShell";
@@ -127,10 +128,10 @@ export function AppHeader({
         NexTerm
       </span>
       {ws ? (
-        <>
+        <div className="nx-ws-switch" style={wailsNoDragRegionStyle}>
           <button
             type="button"
-            className="nx-ws-switch"
+            className="nx-ws-select"
             style={wailsNoDragRegionStyle}
             aria-haspopup="menu"
             aria-label={t("Switch workspace, current: {title}", { title: ws.title })}
@@ -142,22 +143,8 @@ export function AppHeader({
             <WorkspaceStatusGlyph status={wsStatus} liveness={wsLiveness} />
             <IconChevronDown size={12} />
           </button>
-          <span
-            className="nx-header-crumb flex min-w-0 items-center gap-1.5 text-xs text-neutral-500"
-            data-wails-drag-region style={wailsDragRegionStyle}
-          >
-            <span className="text-neutral-600" data-wails-drag-region style={wailsDragRegionStyle}>
-              /
-            </span>
-            <span
-              className="truncate font-medium text-neutral-300"
-              data-wails-drag-region style={wailsDragRegionStyle}
-            >
-              {activeTab?.title ?? t("Workspace")}
-            </span>
-            <HeaderProductionMarker tab={activeTab} />
-          </span>
-        </>
+          <WorkspaceCloseButton workspace={ws} />
+        </div>
       ) : (
         <span
           className="nx-header-hint text-xs text-neutral-500"
@@ -168,7 +155,25 @@ export function AppHeader({
             : t("No workspaces yet. Double-click an asset on the left to connect to a host.")}
         </span>
       )}
-      <div className="nx-spacer" data-wails-drag-region style={wailsDragRegionStyle} />
+      <div className="nx-spacer basis-0" data-wails-drag-region style={wailsDragRegionStyle}>
+        {ws && (
+          <span
+            className="nx-header-crumb flex min-w-0 items-center gap-1.5 text-xs text-neutral-500"
+            data-wails-drag-region style={wailsDragRegionStyle}
+          >
+            <span className="nx-ws-separator" aria-hidden="true" data-wails-drag-region style={wailsDragRegionStyle}>
+              /
+            </span>
+            <span
+              className="truncate font-medium text-neutral-300"
+              data-wails-drag-region style={wailsDragRegionStyle}
+            >
+              {activeTab?.title ?? t("Workspace")}
+            </span>
+            <HeaderProductionMarker tab={activeTab} />
+          </span>
+        )}
+      </div>
       {!mobile && (
         <button
           type="button"

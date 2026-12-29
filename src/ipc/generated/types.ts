@@ -836,6 +836,15 @@ export type CreateSocksArgs = {
   acknowledgeRisk?: boolean;
 };
 
+export type CredentialAccountDTO = {
+  id: string;
+  name: string;
+  kind: string;
+  username: string;
+  host: string;
+  port: number | null;
+};
+
 export type CredentialDTO = {
   id: string;
   name: string;
@@ -843,6 +852,7 @@ export type CredentialDTO = {
   createdAt: number;
   updatedAt: number;
   usedBy: AssetRef[];
+  accounts?: CredentialAccountDTO[];
   source: string | null;
   refPath: string | null;
   hasPassphrase: boolean;
@@ -2331,6 +2341,12 @@ export type HelperVersionDTO = {
   sha256?: string;
 };
 
+export type HostAccess = {
+  assetIds: string[];
+  exec: boolean;
+  autoConnect: boolean;
+};
+
 export type HostLive = {
   sessionId: string;
   hostName: string;
@@ -3310,6 +3326,7 @@ export type McpServerStatus = {
 
 export type McpStateDTO = {
   supported: boolean;
+  supportsHostAccess?: boolean;
   server?: boolean;
   config: McpServerConfig;
   status: McpServerStatus;
@@ -3320,6 +3337,7 @@ export type McpStateDTO = {
 export type McpTokenCreateRequest = {
   name: string;
   scope: string;
+  hosts?: HostAccess | null;
   expiresAt?: number;
 };
 
@@ -3327,6 +3345,7 @@ export type McpTokenInfo = {
   id: string;
   name: string;
   scope: string;
+  hosts?: HostAccess | null;
   createdAt: number;
   rotatedAt?: number;
   previousUntil?: number;

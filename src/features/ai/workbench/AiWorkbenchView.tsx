@@ -214,7 +214,7 @@ export function AiWorkbenchView({ visible, assetId }: { visible: boolean; assetI
         />
       )}
       <div className={`flex min-w-0 flex-col ${narrow ? "min-h-[60vh]" : "min-h-0 flex-1"}`}>
-        <ConversationPane summary={selection.summary} hostLabel={selectedHost} record={selection.record} onDeleted={selection.deleted} />
+        <ConversationPane visible={visible} summary={selection.summary} hostLabel={selectedHost} record={selection.record} onDeleted={selection.deleted} />
       </div>
       {selection.summary ? (
         <aside

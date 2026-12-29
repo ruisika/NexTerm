@@ -32,7 +32,7 @@ NexTerm brings SSH, remote desktops, files, containers, databases, Kubernetes an
 - **Persistent terminals**: keep running when the app closes or the network drops; take them over later, from this or another device, with the missed output
 - **Terminal tools**: command blocks, history search and replay, broadcast, splits and layout templates, keyword highlighting, trzsz file transfer
 - **Sharing and replay**: give a terminal an expiring preview link, read-only by default, with optional control; share a synced terminal history as an encrypted replay link anyone can watch in a browser without signing in
-- **AI assistant**: diagnoses from terminals, files, containers and clusters, and writes wait for you; the MCP server offers the same tools to Claude Code and other clients
+- **AI assistant**: diagnoses from terminals, files, containers and clusters, and writes wait for you. The [MCP server](docs/features.en.md#mcp-server) can limit Codex, Claude Code and other clients to selected SSH hosts, with optional single-host command execution
 - **Voice input**: tap the microphone in the AI input box or a terminal and speak, or use the shortcut to write into other text fields in the app; with several recognition services, hotwords and corrections
 - **Everyday ops**: remote file editing and previews, folder upload and download, Docker, MySQL / PostgreSQL / Redis, port forwarding, host monitoring, services and logs
 - **Kubernetes**: k9s-style cluster tabs, a multi-cluster overview and cross-cluster search, Helm release views and uninstall

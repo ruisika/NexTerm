@@ -265,7 +265,7 @@ type job struct {
 	pendingCallsMu sync.Mutex
 	pendingCalls   []string
 	resolved       []Event
-	eino           *einoRuntime
+	pi             *piRuntime
 	cancelFn       adk.AgentCancelFunc
 	cancelSync     *cancelSync
 	capture        *Capture
